@@ -1,0 +1,148 @@
+@import "tailwindcss";
+
+:root {
+  --radius: 0.625rem;
+  --background: oklch(0.965 0.012 103);
+  --foreground: oklch(0.205 0.03 194);
+  --card: oklch(0.992 0.007 105);
+  --card-foreground: oklch(0.205 0.03 194);
+  --primary: oklch(0.43 0.095 166);
+  --primary-foreground: oklch(0.985 0.01 103);
+  --secondary: oklch(0.92 0.025 174);
+  --secondary-foreground: oklch(0.26 0.04 182);
+  --muted: oklch(0.925 0.016 185);
+  --muted-foreground: oklch(0.47 0.035 186);
+  --accent: oklch(0.89 0.055 79);
+  --accent-foreground: oklch(0.31 0.06 62);
+  --destructive: oklch(0.56 0.19 29);
+  --destructive-foreground: oklch(0.985 0.01 103);
+  --border: oklch(0.84 0.028 183);
+  --ring: oklch(0.57 0.105 166);
+  --warning: oklch(0.72 0.14 78);
+  --halo-core: oklch(0.67 0.12 166);
+  --halo-glow: oklch(0.72 0.10 176 / 0.34);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.16 0.025 194);
+  --foreground: oklch(0.94 0.015 103);
+  --card: oklch(0.205 0.028 192);
+  --card-foreground: oklch(0.94 0.015 103);
+  --primary: oklch(0.80 0.105 166);
+  --primary-foreground: oklch(0.18 0.035 185);
+  --secondary: oklch(0.25 0.038 190);
+  --secondary-foreground: oklch(0.90 0.018 115);
+  --muted: oklch(0.235 0.025 193);
+  --muted-foreground: oklch(0.70 0.03 184);
+  --accent: oklch(0.31 0.055 79);
+  --accent-foreground: oklch(0.91 0.09 82);
+  --destructive: oklch(0.66 0.20 29);
+  --destructive-foreground: oklch(0.97 0.01 103);
+  --border: oklch(0.33 0.034 188 / 0.75);
+  --ring: oklch(0.80 0.105 166);
+  --warning: oklch(0.82 0.14 78);
+  --halo-core: oklch(0.80 0.105 166);
+  --halo-glow: oklch(0.73 0.11 170 / 0.28);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-warning: var(--warning);
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Newsreader", ui-serif, Georgia, serif;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+* {
+  border-color: var(--border);
+}
+
+html {
+  background: var(--background);
+  scroll-behavior: smooth;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
+::selection {
+  background: color-mix(in oklch, var(--primary) 35%, transparent);
+}
+
+.care-room-bg {
+  background-image:
+    radial-gradient(circle at 42% 42%, color-mix(in oklch, var(--primary) 10%, transparent) 0, transparent 29rem),
+    linear-gradient(120deg, color-mix(in oklch, var(--accent) 7%, transparent), transparent 42%);
+}
+
+.grain::after {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  content: "";
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.92' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.8'/%3E%3C/svg%3E");
+}
+
+.focus-ring {
+  outline: none;
+}
+
+.focus-ring:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring), 0 0 0 5px var(--background);
+}
+
+.safe-bottom {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--muted-foreground) 38%, transparent) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
