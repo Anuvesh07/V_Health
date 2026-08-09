@@ -1,4 +1,35 @@
-export type VoiceState = "idle" | "connecting" | "listening" | "thinking" | "speaking" | "reconnecting" | "error";
+export type VoiceState = "idle" | "connecting" | "listening" | "thinking" | "speaking" | "reconnecting" | "ended" | "error";
+
+export type VoiceErrorCategory =
+  | "permission-denied"
+  | "no-device"
+  | "device-busy"
+  | "connection"
+  | "provider"
+  | "message";
+
+export type VoiceError = {
+  category: VoiceErrorCategory;
+  title: string;
+  message: string;
+  retryable: boolean;
+  technicalDetails?: string;
+};
+
+export type MemoryStatus =
+  | "inactive"
+  | "checking"
+  | "new"
+  | "recognized"
+  | "consent-pending"
+  | "saved"
+  | "forgotten"
+  | "unavailable";
+
+export type VoiceMemory = {
+  status: MemoryStatus;
+  canForget: boolean;
+};
 
 export type PipelineStage = "microphone" | "stt" | "ai" | "tts" | "playback";
 export type PipelineStatus = "idle" | "checking" | "ready" | "active" | "success" | "error";
@@ -36,13 +67,15 @@ export type VoiceSession = {
   guidance: HealthGuidance | null;
   isMuted: boolean;
   isConnected: boolean;
-  error: string | null;
+  error: VoiceError | null;
   diagnostics: Record<PipelineStage, PipelineDiagnostic>;
   interimTranscript: string;
+  memory: VoiceMemory;
   start: () => Promise<void>;
   toggleMicrophone: () => Promise<void>;
   toggleMute: () => void;
-  sendText: (text: string) => Promise<void>;
+  sendText: (text: string) => Promise<boolean>;
   end: () => Promise<void>;
   retry: () => Promise<void>;
+  forgetMemory: () => Promise<boolean>;
 };

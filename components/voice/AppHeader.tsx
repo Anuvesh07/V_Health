@@ -1,10 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { Ref } from "react";
 import { HeartPulse, Languages, LockKeyhole, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { MemoryStatusControl } from "@/components/voice/MemoryStatusControl";
+import type { VoiceMemory } from "@/types/conversation";
 
-export function AppHeader() {
+export function AppHeader({
+  memory,
+  onForgetMemory,
+  forgetPending = false,
+  forgetTriggerRef,
+}: {
+  memory: VoiceMemory;
+  onForgetMemory: () => void;
+  forgetPending?: boolean;
+  forgetTriggerRef?: Ref<HTMLButtonElement>;
+}) {
   const [isDark, setIsDark] = useState(true);
 
   useEffect(() => {
@@ -22,7 +35,7 @@ export function AppHeader() {
   }
 
   return (
-    <header className="relative z-20 flex h-16 items-center justify-between border-b border-border/70 px-4 sm:px-6">
+    <header className="relative z-20 flex h-16 min-w-0 shrink-0 items-center justify-between border-b border-border/70 px-4 sm:px-6">
       <a href="#main-content" className="focus-ring flex min-w-0 items-center gap-3 rounded-md" aria-label="V home">
         <span className="grid size-9 shrink-0 place-items-center rounded-full border border-primary/40 bg-primary/10 text-primary" translate="no">
           <HeartPulse className="size-5" aria-hidden="true" />
@@ -44,6 +57,13 @@ export function AppHeader() {
           <Languages className="size-4 text-muted-foreground" aria-hidden="true" />
           English + हिंदी
         </div>
+        <MemoryStatusControl
+          status={memory.status}
+          canForget={memory.canForget}
+          onForget={onForgetMemory}
+          disabled={forgetPending}
+          triggerRef={forgetTriggerRef}
+        />
         <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label={isDark ? "Use light theme" : "Use dark theme"}>
           {isDark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
         </Button>

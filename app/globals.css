@@ -92,6 +92,34 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+#main-content:focus {
+  outline: none;
+}
+
+/* At extreme zoom and short landscape sizes, preserving access takes priority
+   over the normal fixed-document presentation. */
+@media (max-height: 500px) {
+  .care-room-shell {
+    height: auto;
+    max-height: none;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .care-room-main {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(16rem, auto) minmax(18rem, auto);
+    min-height: 34rem;
+    overflow: visible;
+  }
+
+  .care-room-stage,
+  .conversation-rail {
+    min-height: 0;
+  }
+}
+
 button,
 input,
 select,
@@ -135,6 +163,7 @@ textarea {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklch, var(--muted-foreground) 38%, transparent) transparent;
 }
+
 
 @media (prefers-reduced-motion: reduce) {
   *,

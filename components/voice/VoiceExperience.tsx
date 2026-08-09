@@ -1,95 +1,163 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useReducer, useRef } from "react";
 import { LiveKitRoom, RoomAudioRenderer, StartAudio } from "@livekit/components-react";
 import { CareRoom } from "@/components/voice/CareRoom";
 import { useLiveSession } from "@/hooks/useLiveSession";
-import type { VoiceSession } from "@/types/conversation";
+import {
+  initialSessionLifecycle,
+  sessionLifecycleReducer,
+  type ConnectionDetails,
+} from "@/lib/session-lifecycle";
+import { connectionError, microphoneError } from "@/lib/voice-errors";
+import type {
+  ConversationMessage,
+  PipelineDiagnostic,
+  PipelineStage,
+  VoiceError,
+  VoiceSession,
+} from "@/types/conversation";
 
-type ConnectionDetails = { serverUrl: string; participantToken: string; roomName: string };
+const stages: PipelineStage[] = ["microphone", "stt", "ai", "tts", "playback"];
 
-export function VoiceExperience() {
-  return <LiveConnector />;
+function diagnostics(status: PipelineDiagnostic["status"], detail: string) {
+  return Object.fromEntries(
+    stages.map((stage) => [stage, { status, detail, updatedAt: Date.now() }]),
+  ) as Record<PipelineStage, PipelineDiagnostic>;
 }
 
-function LiveConnector() {
-  const [details, setDetails] = useState<ConnectionDetails | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [connecting, setConnecting] = useState(false);
-  const [hydrated, setHydrated] = useState(false);
+export function VoiceExperience() {
+  const [lifecycle, dispatch] = useReducer(sessionLifecycleReducer, initialSessionLifecycle);
+  const generationRef = useRef(0);
+  const terminalGenerationsRef = useRef(new Set<number>());
 
-  useEffect(() => setHydrated(true), []);
+  const beginConnection = useCallback(async (messages: ConversationMessage[] = []) => {
+    const generation = ++generationRef.current;
+    dispatch({ type: "start", generation, messages });
 
-  async function connect() {
-    setConnecting(true);
-    setError(null);
     try {
       const response = await fetch("/api/connection-details", { method: "POST" });
-      const payload = (await response.json()) as ConnectionDetails & { error?: string };
-      if (!response.ok) throw new Error(payload.error || "The LiveKit room could not be created.");
-      setConnecting(false);
-      setDetails(payload);
+      const payload = (await response.json()) as Partial<ConnectionDetails> & { error?: string };
+      if (!response.ok || !payload.serverUrl || !payload.participantToken || !payload.roomName) {
+        throw new Error(payload.error || "The LiveKit room could not be created.");
+      }
+      dispatch({ type: "connected", generation, details: payload as ConnectionDetails });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The LiveKit room could not be created.");
-      setConnecting(false);
+      const detail = cause instanceof Error ? cause.message : "The LiveKit room could not be created.";
+      console.error("[Voice:CONNECTION]", detail);
+      dispatch({ type: "connection-failed", generation, error: connectionError(detail) });
     }
+  }, []);
+
+  const makeInactiveSession = (
+    state: VoiceSession["state"],
+    messages: ConversationMessage[],
+    error: VoiceError | null,
+  ): VoiceSession => ({
+    state,
+    messages,
+    guidance: null,
+    isMuted: false,
+    isConnected: false,
+    error,
+    interimTranscript: "",
+    memory: { status: "inactive", canForget: false },
+    diagnostics: diagnostics(
+      state === "connecting" ? "checking" : state === "ended" ? "success" : error ? "error" : "idle",
+      state === "connecting"
+        ? "Preparing your private voice room"
+        : state === "ended"
+          ? "Conversation ended"
+          : error
+            ? error.title
+            : "Starts after one click",
+    ),
+    start: () => beginConnection([]),
+    toggleMicrophone: () => beginConnection([]),
+    toggleMute: () => undefined,
+    sendText: async () => false,
+    end: async () => undefined,
+    retry: () => beginConnection(messages),
+    forgetMemory: async () => false,
+  });
+
+  if (lifecycle.phase === "ready") {
+    return <CareRoom session={makeInactiveSession("idle", [], null)} />;
   }
 
-  if (!details) {
-    const preparing = !hydrated || connecting;
-    const status = error ? "error" as const : preparing ? "checking" as const : "idle" as const;
-    const waiting = (detail: string) => ({ status, detail: error || detail, updatedAt: Date.now() });
-    const session: VoiceSession = {
-      state: preparing ? "connecting" : error ? "error" : "idle",
-      messages: [],
-      guidance: null,
-      isMuted: false,
-      isConnected: false,
-      error,
-      interimTranscript: "",
-      diagnostics: {
-        microphone: waiting(preparing ? "Preparing voice controls" : "Starts after one click"),
-        stt: waiting("Waiting for LiveKit agent"),
-        ai: waiting("Waiting for LiveKit agent"),
-        tts: waiting("Waiting for LiveKit agent"),
-        playback: waiting("Waiting for audio"),
-      },
-      start: connect,
-      toggleMicrophone: hydrated ? connect : async () => undefined,
-      toggleMute: () => undefined,
-      sendText: async () => connect(),
-      end: async () => undefined,
-      retry: connect,
-    };
-    return <CareRoom session={session} />;
+  if (lifecycle.phase === "connecting") {
+    return <CareRoom session={makeInactiveSession("connecting", lifecycle.messages, null)} />;
   }
+
+  if (lifecycle.phase === "error") {
+    return <CareRoom session={makeInactiveSession("error", lifecycle.messages, lifecycle.error)} />;
+  }
+
+  if (lifecycle.phase === "ended") {
+    return <CareRoom session={makeInactiveSession("ended", lifecycle.messages, null)} />;
+  }
+
+  const { details, error, generation, messages: retainedMessages } = lifecycle;
+  const setActiveError = (nextError: VoiceError) => {
+    if (terminalGenerationsRef.current.has(generation)) return;
+    dispatch({ type: "active-error", generation, error: nextError });
+  };
+  const clearActiveError = () => dispatch({ type: "clear-active-error", generation });
+  const endSession = (messages: ConversationMessage[]) => {
+    terminalGenerationsRef.current.add(generation);
+    dispatch({ type: "end", generation, messages });
+  };
 
   return (
     <LiveKitRoom
+      key={generation}
       token={details.participantToken}
       serverUrl={details.serverUrl}
       connect
       audio
-      onError={(cause) => setError(`LiveKit connection failed: ${cause.message}`)}
-      onMediaDeviceFailure={(failure) => setError(`Microphone failed: ${failure || "permission denied"}. Allow access and try again.`)}
-      onDisconnected={() => setError("The voice connection ended. Tap Try Again to reconnect.")}
+      onConnected={clearActiveError}
+      onError={(cause) => setActiveError(connectionError(cause.message))}
+      onMediaDeviceFailure={(failure) => setActiveError(microphoneError(failure, failure))}
+      onDisconnected={() => {
+        if (terminalGenerationsRef.current.has(generation)) return;
+        setActiveError(connectionError("The LiveKit room disconnected unexpectedly."));
+      }}
     >
       <ConnectedLiveRoom
         connectionError={error}
-        clearConnectionError={() => setError(null)}
-        reconnect={async () => { setDetails(null); await connect(); }}
-        onEnd={() => { setError(null); setConnecting(false); setDetails(null); }}
+        clearConnectionError={clearActiveError}
+        reconnect={beginConnection}
+        retainedMessages={retainedMessages}
+        onEnd={endSession}
       />
       <RoomAudioRenderer />
       <StartAudio
-        label="Enable assistant audio"
+        label="Enable V’s Voice"
         className="focus-ring fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-sm"
       />
     </LiveKitRoom>
   );
 }
 
-function ConnectedLiveRoom({ connectionError, clearConnectionError, reconnect, onEnd }: { connectionError: string | null; clearConnectionError: () => void; reconnect: () => Promise<void>; onEnd: () => void }) {
-  const session = useLiveSession(onEnd, connectionError, clearConnectionError, reconnect);
+function ConnectedLiveRoom({
+  connectionError: externalError,
+  clearConnectionError,
+  reconnect,
+  retainedMessages,
+  onEnd,
+}: {
+  connectionError: VoiceError | null;
+  clearConnectionError: () => void;
+  reconnect: (messages: ConversationMessage[]) => Promise<void>;
+  retainedMessages: ConversationMessage[];
+  onEnd: (messages: ConversationMessage[]) => void;
+}) {
+  const session = useLiveSession(
+    onEnd,
+    externalError,
+    clearConnectionError,
+    reconnect,
+    retainedMessages,
+  );
   return <CareRoom session={session} />;
 }
