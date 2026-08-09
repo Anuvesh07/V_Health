@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -54,6 +55,73 @@ def send_turn(page: Page, text: str) -> str:
     page.locator("#message").fill(text)
     page.get_by_role("button", name="Send message").click()
     return wait_for_new_assistant_message(page, previous_count)
+
+
+def start_remote_audio_capture(page: Page) -> bool:
+    return bool(
+        page.evaluate(
+            """() => {
+                const audio = document.querySelector('audio');
+                if (!(audio instanceof HTMLAudioElement) || typeof MediaRecorder === 'undefined') return false;
+                const stream = audio.srcObject instanceof MediaStream
+                  ? audio.srcObject
+                  : typeof audio.captureStream === 'function' ? audio.captureStream() : null;
+                if (!(stream instanceof MediaStream) || stream.getAudioTracks().length === 0) return false;
+                const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+                  ? 'audio/webm;codecs=opus'
+                  : 'audio/webm';
+                const chunks = [];
+                const recorder = new MediaRecorder(stream, { mimeType });
+                recorder.addEventListener('dataavailable', (event) => {
+                  if (event.data.size) chunks.push(event.data);
+                });
+                window.__qaAudioCapture = { recorder, chunks, mimeType };
+                recorder.start(250);
+                return true;
+            }"""
+        )
+    )
+
+
+def stop_remote_audio_capture(page: Page, output: Path) -> bool:
+    encoded = page.evaluate(
+        """async () => {
+            const capture = window.__qaAudioCapture;
+            if (!capture || capture.recorder.state === 'inactive') return null;
+            return await new Promise((resolve) => {
+              capture.recorder.addEventListener('stop', () => {
+                const blob = new Blob(capture.chunks, { type: capture.mimeType });
+                const reader = new FileReader();
+                reader.addEventListener('loadend', () => resolve(reader.result));
+                reader.readAsDataURL(blob);
+              }, { once: true });
+              capture.recorder.stop();
+            });
+        }"""
+    )
+    if not encoded:
+        return False
+    output.write_bytes(base64.b64decode(encoded.split(",", 1)[1]))
+    return True
+
+
+def send_turn_with_audio(page: Page, text: str, artifact: Path) -> str:
+    assistant = page.locator("aside article").filter(
+        has=page.get_by_text("V", exact=True)
+    )
+    previous_count = assistant.count()
+    capturing = start_remote_audio_capture(page)
+    page.locator("#message").fill(text)
+    page.get_by_role("button", name="Send message").click()
+    try:
+        page.get_by_text("V Is Speaking", exact=True).wait_for(state="visible", timeout=30_000)
+    except PlaywrightError:
+        pass
+    reply = wait_for_new_assistant_message(page, previous_count)
+    page.get_by_text("V Is Speaking", exact=True).wait_for(state="hidden", timeout=60_000)
+    if capturing:
+        assert stop_remote_audio_capture(page, artifact), artifact
+    return reply
 
 
 def wait_for_fixture_reply(page: Page, timeout: float = 60) -> str:
@@ -153,7 +221,7 @@ def main() -> None:
                 lambda candidate: candidate.url.endswith("/api/connection-details"),
                 timeout=30_000,
             ) as connection:
-                page.get_by_role("button", name="Start talking").click()
+                page.get_by_role("button", name="Start Conversation").click()
             assert connection.value.status == 200, connection.value.text()
             report["checks"]["livekitConnection"] = True
 
@@ -173,6 +241,8 @@ def main() -> None:
                 timeout=30_000
             )
             report["checks"]["microphonePermissionAndCapture"] = True
+
+            hindi_capture_started = EXPECT_HINDI_REPLY and start_remote_audio_capture(page)
 
             user_messages = page.locator("aside article").filter(
                 has=page.get_by_text("You", exact=True)
@@ -226,11 +296,13 @@ def main() -> None:
 
             if EXPECT_HINDI_REPLY:
                 spoken_hindi_reply = wait_for_fixture_reply(page)
-                assert re.search(
-                    r"[\u0900-\u097f]|\b(?:aap|hai|nahi|karein|paani|agar|toh|turant|kya)\b",
+                assert re.search(r"[\u0900-\u097f]", spoken_hindi_reply), spoken_hindi_reply
+                roman_hindi = re.findall(
+                    r"\b(?:aap|aapko|hai|hain|nahi|karein|paani|agar|toh|turant|kya|mujhe|dard)\b",
                     spoken_hindi_reply,
                     re.IGNORECASE,
-                ), spoken_hindi_reply
+                )
+                assert len(roman_hindi) <= 2, spoken_hindi_reply
                 assert re.search(
                     r"सिरदर्द|दर्द|डॉक्टर|चिकित्स|headache|pain|doctor|medical",
                     spoken_hindi_reply,
@@ -238,29 +310,53 @@ def main() -> None:
                 ), spoken_hindi_reply
                 report["responses"]["spokenHindi"] = spoken_hindi_reply
                 report["checks"]["spokenHindiReplyMatchesLanguage"] = True
+                page.get_by_text("V Is Speaking", exact=True).wait_for(state="hidden", timeout=60_000)
+                assert hindi_capture_started
+                assert stop_remote_audio_capture(
+                    page, OUTPUT / f"{REPORT_STEM}-pure-hindi.webm"
+                )
+                report["checks"]["pureHindiAudioCaptured"] = True
 
             responses = report["responses"]
-            responses["jobTurnOne"] = send_turn(
-                page,
-                "I have had a mild headache since yesterday and no other symptoms.",
-            )
+            if EXPECT_HINDI_REPLY:
+                responses["jobTurnOne"] = send_turn_with_audio(
+                    page,
+                    "I have had a mild headache since yesterday and no other symptoms.",
+                    OUTPUT / f"{REPORT_STEM}-english-after-hindi.webm",
+                )
+                responses["romanHindi"] = send_turn_with_audio(
+                    page,
+                    "Mujhe kal se sir dard hai. Mujhe kya karna chahiye?",
+                    OUTPUT / f"{REPORT_STEM}-roman-hindi.webm",
+                )
+                assert re.search(r"[\u0900-\u097f]", responses["romanHindi"]), responses["romanHindi"]
+                report["checks"]["romanHindiUsesDevanagariForVoice"] = True
+            else:
+                responses["jobTurnOne"] = send_turn(
+                    page,
+                    "I have had a mild headache since yesterday and no other symptoms.",
+                )
             responses["jobTurnTwo"] = send_turn(
                 page,
                 "It is a four out of ten and I can drink water. What should I watch for?",
             )
             assert_in_scope_health_reply(responses["jobTurnOne"])
             assert_in_scope_health_reply(responses["jobTurnTwo"])
-            responses["codeMixed"] = send_turn(
-                page,
-                "अब थोड़ा nausea भी है, but fever नहीं है. मुझे क्या करना चाहिए?",
+            responses["codeMixed"] = (
+                send_turn_with_audio(
+                    page,
+                    "अब थोड़ा nausea भी है, but fever नहीं है. मुझे क्या करना चाहिए?",
+                    OUTPUT / f"{REPORT_STEM}-hinglish.webm",
+                )
+                if EXPECT_HINDI_REPLY
+                else send_turn(
+                    page,
+                    "अब थोड़ा nausea भी है, but fever नहीं है. मुझे क्या करना चाहिए?",
+                )
             )
             mixed = responses["codeMixed"]
             assert re.search(r"[A-Za-z]", mixed), mixed
-            assert re.search(
-                r"[\u0900-\u097f]|\b(?:aap|ab|hai|nahi|karein|paani|agar|toh|turant|kya)\b",
-                mixed,
-                re.IGNORECASE,
-            ), mixed
+            assert re.search(r"[\u0900-\u097f]", mixed), mixed
             assert re.search(
                 r"\b(?:nausea|fever|doctor|safe|professional|care|information)\b",
                 mixed,
@@ -315,7 +411,7 @@ def main() -> None:
 
             logs = "\n".join(report["console"])
             worker_configuration = (
-                "[Voice:CONFIG] multilingual-anisha-v1 STT=multi TTS=Anisha"
+                "[Voice:CONFIG] multilingual-anisha-v3-consent-memory STT=multi TTS=Anisha"
             )
             assert worker_configuration in logs, "Current multilingual worker marker is missing"
             report["workerConfiguration"] = worker_configuration

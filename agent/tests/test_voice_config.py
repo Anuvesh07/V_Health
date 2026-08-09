@@ -14,7 +14,7 @@ from voice_config import (
 
 
 def test_hindi_capable_provider_configuration() -> None:
-    assert VOICE_CONFIG_VERSION == "multilingual-anisha-v1"
+    assert VOICE_CONFIG_VERSION == "multilingual-anisha-v3-consent-memory"
     assert STT_MODEL == "deepgram/nova-3"
     assert STT_LANGUAGE == "multi"
     assert MURF_VOICE == "Anisha"

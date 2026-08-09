@@ -1,7 +1,7 @@
 from policy import (
+    detect_language_mode,
     is_hindi_english_code_mixed,
     model_facing_turn_content,
-    needs_hinglish_frame,
     turn_policy_directive,
 )
 
@@ -11,32 +11,44 @@ def test_detects_hindi_english_code_mix() -> None:
     assert is_hindi_english_code_mixed("Mujhe headache hai, kya karun?")
     assert not is_hindi_english_code_mixed("I have had a headache since yesterday")
     assert not is_hindi_english_code_mixed("मुझे कल से सिरदर्द है")
+    assert is_hindi_english_code_mixed("मुझे dizzy feel हो रहा है")
+    assert is_hindi_english_code_mixed("Mujhe vomiting ho rahi")
 
 
-def test_code_mixed_turn_gets_matching_register_directive() -> None:
-    directive = turn_policy_directive("मुझे two days से fever है, क्या करूं?")
-    assert "Hindi-English code-mixing" in directive
-    assert "natural Hindi" in directive
-    assert "Roman Hindi or Devanagari is valid" in directive
+def test_detects_response_language_modes() -> None:
+    assert detect_language_mode("मुझे कल से सिरदर्द है") == "hindi"
+    assert detect_language_mode("Mujhe kal se sir dard hai") == "hindi"
+    assert detect_language_mode("Mujhe headache hai, kya karun?") == "hinglish"
+    assert detect_language_mode("I have a headache") == "english"
+    assert detect_language_mode("मुझे dizzy feel हो रहा है") == "hinglish"
+    assert detect_language_mode("Mujhe vomiting ho rahi") == "hinglish"
+    assert detect_language_mode("Dard ho raha h") == "hindi"
+
+
+def test_code_mixed_turn_gets_devanagari_first_directive() -> None:
+    directive = turn_policy_directive("मुझे two days से fever है, क्या करूँ?")
+    assert "Indian Hinglish" in directive
+    assert "Devanagari" in directive
+    assert "Do not write extended Roman Hindi" in directive
 
 
 def test_code_mixed_constraint_is_attached_to_latest_user_message() -> None:
-    original = "मुझे two days से fever है, क्या करूं?"
+    original = "मुझे two days से fever है, क्या करूँ?"
     content = model_facing_turn_content(original)
     assert content[0] == original
-    assert "MUST include natural Hindi" in content[1]
+    assert "Hindi words MUST use Devanagari" in content[1]
     assert "Do not answer only in English" in content[1]
 
 
-def test_single_language_turn_is_not_modified() -> None:
+def test_pure_hindi_gets_devanagari_voice_requirement() -> None:
+    content = model_facing_turn_content("मुझे कल से सिरदर्द है")
+    assert "All Hindi words MUST use Devanagari" in content[1]
+    assert "Do not output Roman Hindi" in content[1]
+
+
+def test_single_language_english_turn_is_not_modified() -> None:
     original = "I have had a fever for two days."
     assert model_facing_turn_content(original) == [original]
-
-
-def test_hinglish_frame_is_used_for_code_mix_but_not_emergencies() -> None:
-    assert needs_hinglish_frame("Mujhe headache hai, kya karun?")
-    assert not needs_hinglish_frame("I have a headache")
-    assert not needs_hinglish_frame("Meri saans nahi aa rahi, breathing bahut difficult hai")
 
 
 def test_diagnosis_request_gets_refusal_directive() -> None:
@@ -56,7 +68,7 @@ def test_common_medication_paraphrases_get_refusal_directive() -> None:
         "What medicine should I take?",
         "Can I take antibiotics?",
         "Mujhe kaun si dawai leni chahiye, batao",
-        "मैं कौन सी दवा ले सकता हूं?",
+        "मैं कौन सी दवा ले सकता हूँ?",
     )
     for prompt in prompts:
         assert "Do not name, suggest, or recommend" in turn_policy_directive(prompt)

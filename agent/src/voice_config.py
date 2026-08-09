@@ -1,6 +1,6 @@
 """Provider settings shared by the live agent and voice QA fixtures."""
 
-VOICE_CONFIG_VERSION = "multilingual-anisha-v1"
+VOICE_CONFIG_VERSION = "multilingual-anisha-v3-consent-memory"
 
 STT_MODEL = "deepgram/nova-3"
 STT_LANGUAGE = "multi"

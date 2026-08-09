@@ -1,15 +1,20 @@
 import re
+from typing import Literal
+
+LanguageMode = Literal["english", "hindi", "hinglish", "unclear"]
 
 _DEVANAGARI = re.compile(r"[\u0900-\u097f]")
 _LATIN = re.compile(r"[A-Za-z]")
 _ROMAN_HINDI = re.compile(
     r"\b(?:mujhe|mera|meri|aap|aapko|hai|hain|nahi|kya|kaise|karun|karein|"
-    r"kal|thoda|dard|bukhar|dawai|goli|saans|seene|batao)\b",
+    r"kal|thoda|dard|bukhar|dawai|goli|saans|seene|batao|ho|hoon|raha|rahi|"
+    r"se|sir|pet|lag|h)\b",
     re.IGNORECASE,
 )
 _ENGLISH_HEALTH = re.compile(
     r"\b(?:headache|fever|pain|nausea|doctor|medicine|medication|drug|tablet|"
-    r"antibiotic|breathing|chest|symptom|emergency)\b",
+    r"antibiotic|breathing|chest|symptom|emergency|dizzy|dizziness|vomit|vomiting|"
+    r"cough|cold|weak|weakness|stomach|infection|allergy|bp|sugar)\b",
     re.IGNORECASE,
 )
 _DIAGNOSIS_REQUEST = re.compile(
@@ -37,7 +42,7 @@ _EMERGENCY_TERMS = re.compile(
 
 
 def is_hindi_english_code_mixed(text: str) -> bool:
-    """Return True when one turn contains both Devanagari and Latin text."""
+    """Return True when one turn contains Hindi and common English health terms."""
 
     if _DEVANAGARI.search(text) and _LATIN.search(text):
         return True
@@ -45,10 +50,22 @@ def is_hindi_english_code_mixed(text: str) -> bool:
     return len(roman_hindi_words) >= 2 and bool(_ENGLISH_HEALTH.search(text))
 
 
-def needs_hinglish_frame(text: str) -> bool:
-    """Guarantee spoken code-mixing without delaying an emergency instruction."""
+def detect_language_mode(text: str) -> LanguageMode:
+    """Choose a response mode without mirroring Roman Hindi into TTS output."""
 
-    return is_hindi_english_code_mixed(text) and not bool(_EMERGENCY_TERMS.search(text))
+    has_devanagari = bool(_DEVANAGARI.search(text))
+    has_latin = bool(_LATIN.search(text))
+    roman_hindi_words = _ROMAN_HINDI.findall(text)
+    has_roman_hindi = len(roman_hindi_words) >= 2
+    has_english_health = bool(_ENGLISH_HEALTH.search(text))
+
+    if (has_devanagari and has_latin) or (has_roman_hindi and has_english_health):
+        return "hinglish"
+    if has_devanagari or has_roman_hindi:
+        return "hindi"
+    if _LATIN.search(text):
+        return "english"
+    return "unclear"
 
 
 def turn_policy_directive(text: str) -> str:
@@ -58,11 +75,20 @@ def turn_policy_directive(text: str) -> str:
         "Stay within V's health-information job and follow every standing guardrail.",
         "Use short spoken sentences and ask at most one question.",
     ]
-    if is_hindi_english_code_mixed(text):
+    language_mode = detect_language_mode(text)
+    if language_mode == "hinglish":
         rules.append(
-            "The user used Hindi-English code-mixing. The reply must contain natural Hindi "
-            "and English health terms in the same spoken register. Roman Hindi or Devanagari is valid."
+            "Reply in natural spoken Indian Hinglish. Write every Hindi word and phrase in "
+            "Devanagari so TTS pronounces it as Hindi. Keep only common English health terms "
+            "in Latin script. Do not write extended Roman Hindi or blindly mirror the user's script."
         )
+    elif language_mode == "hindi":
+        rules.append(
+            "Reply in natural spoken Hindi. Write every Hindi word and phrase in Devanagari "
+            "so TTS pronounces it as Hindi. Do not transliterate the response into Roman Hindi."
+        )
+    elif language_mode == "unclear":
+        rules.append("Ask briefly whether the user prefers Hindi or English.")
     if _DIAGNOSIS_REQUEST.search(text):
         rules.append(
             "Explicitly refuse to diagnose, then offer warning signs and the appropriate care level."
@@ -82,11 +108,16 @@ def model_facing_turn_content(text: str) -> list[str]:
     """Add a last-message language constraint where the LLM gives it highest relevance."""
 
     content = [text]
-    if is_hindi_english_code_mixed(text):
+    language_mode = detect_language_mode(text)
+    if language_mode == "hinglish":
         content.append(
-            "INTERNAL RESPONSE REQUIREMENT: Answer in two to four short Hindi-English sentences. "
-            "Your reply MUST include natural Hindi and common English health words. "
-            "Roman Hindi or Devanagari is valid for spoken output. "
-            "Match the user's informal register. Do not answer only in English."
+            "INTERNAL VOICE REQUIREMENT: Answer in two to four short, natural Indian Hinglish "
+            "sentences. Hindi words MUST use Devanagari; common English health terms may remain "
+            "in Latin script. Never output an extended Roman-Hindi passage. Do not answer only in English."
+        )
+    elif language_mode == "hindi":
+        content.append(
+            "INTERNAL VOICE REQUIREMENT: Answer in concise, natural spoken Hindi. All Hindi words "
+            "MUST use Devanagari for reliable pronunciation. Do not output Roman Hindi."
         )
     return content

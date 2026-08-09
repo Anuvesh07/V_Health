@@ -44,9 +44,10 @@ def test_prompt_contains_emergency_escalation_script() -> None:
 
 def test_prompt_mirrors_code_mixed_language_and_register() -> None:
     normalized = SYSTEM_PROMPT.lower()
-    assert "mirroring code-mixed speech is mandatory" in normalized
     assert "hindi-english" in normalized
     assert "conversational register" in normalized
+    assert "devanagari" in normalized
+    assert "do not mirror the roman script" in normalized
 
 
 def test_prompt_stays_on_job_across_turns() -> None:
