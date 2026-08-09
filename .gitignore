@@ -13,6 +13,17 @@ agent/.venv/
 agent/.pytest_cache/
 .ruff_cache/
 *.md
+!README.md
+!CONTEXT.md
+!DESIGN.md
+!docs/
+!docs/**/*.md
+*PROMPT*.md
+*prompt*.md
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+agent/data/
 .codex/
 .agents/
 .DS_Store
