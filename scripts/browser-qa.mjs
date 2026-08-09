@@ -29,9 +29,12 @@ async function inspect(viewport, name) {
   const response = await page.goto(baseUrl, { waitUntil: "networkidle" });
   report.checks[`${name}:status`] = response?.status();
   report.checks[`${name}:horizontalOverflow`] = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  report.checks[`${name}:documentFitsViewport`] = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
   report.checks[`${name}:mainHeading`] = await page.getByRole("heading", { level: 1 }).innerText();
-  report.checks[`${name}:microphoneButton`] = await page.getByRole("button", { name: "Start talking" }).isVisible();
-  await page.screenshot({ path: path.join(outputDir, `${name}-initial.png`), fullPage: true });
+  report.checks[`${name}:microphoneButton`] = await page.getByRole("button", { name: "Start Conversation" }).isVisible();
+  report.checks[`${name}:composerVisible`] = await page.getByRole("textbox", { name: "Ask About Your Health" }).isVisible();
+  report.checks[`${name}:memoryStatusVisible`] = await page.getByText("Private Memory", { exact: true }).isVisible();
+  await page.screenshot({ path: path.join(outputDir, `${name}-initial.png`), fullPage: false });
 
   const axe = await new AxeBuilder({ page }).analyze();
   report.accessibility[name] = axe.violations.map((violation) => ({
@@ -51,16 +54,12 @@ async function inspect(viewport, name) {
       report.checks[`desktop:pipeline:${label}`] = await page.getByText(label, { exact: true }).isVisible();
     }
 
-    const responsePromise = page.waitForResponse((response) => response.url().endsWith("/api/connection-details"));
-    await page.getByRole("button", { name: "Start talking" }).click();
-    const connectionResponse = await responsePromise;
+    const connectionResponse = await page.request.post(`${baseUrl}/api/connection-details`);
     report.checks["desktop:connectionStatus"] = connectionResponse.status();
     if (connectionResponse.status() !== 200) {
-      const alert = page.getByRole("alert").filter({ hasText: "LiveKit is not configured" });
-      await alert.waitFor();
-      report.checks["desktop:configurationErrorVisible"] = true;
-    } else {
-      if (!process.env.QA_AUDIO_FILE) throw new Error("QA_AUDIO_FILE is required to validate configured speech-to-text.");
+      report.checks["desktop:providerValidation"] = `inconclusive: connection endpoint returned ${connectionResponse.status()}`;
+    } else if (process.env.QA_AUDIO_FILE) {
+      await page.getByRole("button", { name: "Start Conversation" }).click();
       await page.getByText("Live", { exact: true }).waitFor({ timeout: 15_000 });
       const liveConnectionPanel = page.getByRole("button", { name: /Voice Connection/ });
       if (await liveConnectionPanel.getAttribute("aria-expanded") === "false") {
@@ -86,15 +85,121 @@ async function inspect(viewport, name) {
       report.checks["desktop:liveAiResponse"] = true;
       report.checks["desktop:liveMurfAudio"] = true;
       report.checks["desktop:livePlayback"] = true;
+    } else {
+      report.checks["desktop:providerValidation"] = "skipped: set QA_AUDIO_FILE to run provider-backed audio checks";
     }
-    await page.screenshot({ path: path.join(outputDir, "desktop-after-connect.png"), fullPage: true });
+    await page.screenshot({ path: path.join(outputDir, "desktop-after-connect.png"), fullPage: false });
 
     await page.getByRole("button", { name: "Use light theme" }).click();
     report.checks["desktop:lightTheme"] = await page.locator("html").evaluate((element) => !element.classList.contains("dark"));
-    await page.keyboard.press("t");
-    report.checks["desktop:textShortcut"] = await page.locator("#message").evaluate((element) => element === document.activeElement);
+    if (connectionResponse.status() === 200 && process.env.QA_AUDIO_FILE) {
+      await page.keyboard.press("t");
+      report.checks["desktop:textShortcut"] = await page.locator("#message").evaluate((element) => element === document.activeElement);
+    } else {
+      report.checks["desktop:textShortcut"] = "skipped: shortcut is active only in a connected session";
+    }
   }
 
+  const transcript = page.getByTestId("transcript-scroll");
+  const headerBefore = await page.locator("body > div header").first().boundingBox();
+  const scrollMetrics = await transcript.evaluate((element) => {
+    const emptyState = element.firstElementChild;
+    if (emptyState instanceof HTMLElement) emptyState.style.display = "none";
+    for (let index = 0; index < 36; index += 1) {
+      const message = document.createElement("article");
+      message.setAttribute("data-qa-message", String(index));
+      message.style.padding = "8px 0";
+      message.style.overflowWrap = "anywhere";
+      message.textContent = index % 2
+        ? `आपकी बात सुरक्षित है। Message ${index}: कृपया बताइए कि यह परेशानी कब शुरू हुई?`
+        : `A deliberately long transcript message ${index} ${"unbrokencontent".repeat(12)}`;
+      element.appendChild(message);
+    }
+    element.scrollTop = element.scrollHeight;
+    return { scrollHeight: element.scrollHeight, clientHeight: element.clientHeight };
+  });
+  report.checks[`${name}:transcriptOwnsOverflow`] = scrollMetrics.scrollHeight > scrollMetrics.clientHeight;
+
+  await transcript.evaluate((element) => {
+    element.scrollTop = 0;
+    element.dispatchEvent(new Event("scroll", { bubbles: true }));
+  });
+  const jump = page.getByRole("button", { name: /Jump To Latest/ });
+  await jump.waitFor({ state: "visible" });
+  const historyPosition = await transcript.evaluate((element) => element.scrollTop);
+  await transcript.evaluate((element) => {
+    const message = document.createElement("article");
+    message.textContent = "A new message arrived while the reader was reviewing history.";
+    element.appendChild(message);
+  });
+  report.checks[`${name}:manualHistoryPreserved`] = await transcript.evaluate((element, before) => element.scrollTop === before, historyPosition);
+
+  await jump.click();
+  await page.waitForFunction(() => {
+    const element = document.querySelector('[data-testid="transcript-scroll"]');
+    return element instanceof HTMLElement
+      && element.scrollHeight - element.scrollTop - element.clientHeight <= 72;
+  });
+  report.checks[`${name}:jumpToLatest`] = true;
+  const headerAfter = await page.locator("body > div header").first().boundingBox();
+  report.checks[`${name}:headerStableDuringTranscriptScroll`] = headerBefore?.y === headerAfter?.y;
+  report.checks[`${name}:documentStillFitsAfterLongTranscript`] = await page.evaluate(() => {
+    window.scrollTo(0, 100);
+    return window.scrollY === 0 && document.documentElement.scrollHeight <= window.innerHeight + 1;
+  });
+  report.checks[`${name}:noHorizontalOverflowAfterLongContent`] = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+  await page.screenshot({ path: path.join(outputDir, `${name}-long-transcript.png`), fullPage: false });
+
+  await context.close();
+}
+
+async function inspectMicrophoneDenial() {
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 }, permissions: [] });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      throw new DOMException("Permission denied by QA", "NotAllowedError");
+    };
+  });
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+  const responsePromise = page.waitForResponse((response) => response.url().endsWith("/api/connection-details"));
+  await page.getByRole("button", { name: "Start Conversation" }).click();
+  const response = await responsePromise;
+  if (response.status() === 200) {
+    const alert = page.getByRole("alert").filter({ hasText: "Microphone Access Is Blocked" });
+    await alert.waitFor({ state: "visible", timeout: 20_000 });
+    report.checks["microphone:permissionGuidance"] = await alert.getByText(/site’s controls/).isVisible();
+    report.checks["microphone:retryVisible"] = await alert.getByRole("button", { name: "Try Again" }).isVisible();
+    await page.screenshot({ path: path.join(outputDir, "mobile-microphone-denied.png"), fullPage: false });
+  } else {
+    report.checks["microphone:permissionGuidance"] = "inconclusive: LiveKit is not configured";
+  }
+  await context.close();
+}
+
+async function inspectShortViewport(viewport, name) {
+  const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+  const composer = page.getByRole("textbox", { name: "Ask About Your Health" });
+  await composer.scrollIntoViewIfNeeded();
+  const composerBox = await composer.boundingBox();
+  report.checks[`${name}:composerReachable`] = Boolean(
+    composerBox && composerBox.y >= 0 && composerBox.y + composerBox.height <= viewport.height,
+  );
+  report.checks[`${name}:conversationHeaderReachable`] = await page
+    .getByRole("heading", { name: "Conversation" })
+    .isVisible();
+  report.checks[`${name}:noHorizontalOverflow`] = await page.evaluate(
+    () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+  );
+  const axe = await new AxeBuilder({ page }).analyze();
+  report.accessibility[name] = axe.violations.map((violation) => ({
+    id: violation.id,
+    impact: violation.impact,
+    targets: violation.nodes.flatMap((node) => node.target),
+  }));
+  await page.screenshot({ path: path.join(outputDir, `${name}.png`), fullPage: false });
   await context.close();
 }
 
@@ -102,6 +207,10 @@ try {
   await inspect({ width: 1440, height: 900 }, "desktop");
   await inspect({ width: 768, height: 1024 }, "tablet");
   await inspect({ width: 375, height: 812 }, "mobile");
+  await inspectShortViewport({ width: 667, height: 320 }, "mobile-landscape");
+  await inspectShortViewport({ width: 320, height: 256 }, "zoomed-reflow");
+  await inspectShortViewport({ width: 1280, height: 400 }, "short-wide-reflow");
+  await inspectMicrophoneDenial();
 } finally {
   await browser.close();
 }

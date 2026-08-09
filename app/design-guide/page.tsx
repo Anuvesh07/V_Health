@@ -3,9 +3,29 @@ import { ArrowLeft, Mic, PhoneOff } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { VitalHalo } from "@/components/voice/VitalHalo";
 import { HealthGuidanceCard } from "@/components/voice/HealthGuidanceCard";
-import type { HealthGuidance, VoiceState } from "@/types/conversation";
+import { MemoryStatusControl } from "@/components/voice/MemoryStatusControl";
+import type { HealthGuidance, MemoryStatus, VoiceState } from "@/types/conversation";
 
-const haloStates: VoiceState[] = ["idle", "listening", "thinking", "speaking"];
+const haloStates: VoiceState[] = [
+  "idle",
+  "connecting",
+  "listening",
+  "thinking",
+  "speaking",
+  "reconnecting",
+  "ended",
+  "error",
+];
+
+const memoryStates: MemoryStatus[] = [
+  "checking",
+  "new",
+  "recognized",
+  "consent-pending",
+  "saved",
+  "forgotten",
+  "unavailable",
+];
 
 const exampleGuidance: HealthGuidance = {
   id: "guide",
@@ -69,7 +89,29 @@ export default function DesignGuidePage() {
         <Section title="Vital Halo">
           <SubSection title="Voice States">
             <div className="grid overflow-hidden rounded-xl border border-border bg-card sm:grid-cols-2 xl:grid-cols-4">
-              {haloStates.map((state) => <div key={state} className="grid min-h-72 place-items-center border-b border-border p-2 sm:odd:border-r xl:border-b-0"><div className="scale-[0.68]"><VitalHalo state={state} /></div></div>)}
+              {haloStates.map((state) => <div key={state} className="grid min-h-64 place-items-center border-b border-border p-2 sm:odd:border-r"><VitalHalo state={state} /></div>)}
+            </div>
+          </SubSection>
+        </Section>
+
+        <Section title="Conversation States">
+          <SubSection title="Empty, Ended & Recovery">
+            <div className="grid gap-4 lg:grid-cols-3">
+              <StateCard title="A Quiet Place For Your Words" copy="Your conversation will appear here after you start." action="Start Conversation" />
+              <StateCard title="Conversation Ended" copy="Your transcript stays here until you start again." action="Start Again" />
+              <StateCard title="Microphone Access Is Blocked" copy="Allow microphone access in this site’s browser controls, then try again." action="Try Again" destructive />
+            </div>
+          </SubSection>
+          <SubSection title="Transcript Messages">
+            <div className="max-w-md space-y-5 rounded-xl border border-border bg-card p-5">
+              <article className="mr-5 min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-wide text-primary">V</p>
+                <p className="mt-1 break-words text-sm leading-7 [overflow-wrap:anywhere]">मैं आपकी बात सुन रही हूँ। Please बताइए कि दर्द कब शुरू हुआ?</p>
+              </article>
+              <article className="ml-10 min-w-0">
+                <p className="text-right text-xs font-semibold uppercase tracking-wide text-muted-foreground">You</p>
+                <p className="mt-1 break-words rounded-lg bg-secondary px-3.5 py-3 text-sm leading-relaxed text-secondary-foreground [overflow-wrap:anywhere]">मुझे कल से headache है।</p>
+              </article>
             </div>
           </SubSection>
         </Section>
@@ -77,6 +119,24 @@ export default function DesignGuidePage() {
         <Section title="Health Guidance">
           <SubSection title="Clinic-Soon Composition">
             <div className="max-w-md"><HealthGuidanceCard guidance={exampleGuidance} /></div>
+          </SubSection>
+        </Section>
+
+        <Section title="Caller Memory">
+          <SubSection title="Status Variants">
+            <div className="flex flex-wrap gap-3 rounded-xl border border-border bg-card p-5">
+              {memoryStates.map((status) => <MemoryStatusControl key={status} status={status} />)}
+            </div>
+          </SubSection>
+          <SubSection title="Forget Confirmation">
+            <section role="dialog" aria-modal="false" aria-labelledby="guide-forget-title" aria-describedby="guide-forget-description" className="max-w-sm rounded-xl border border-border bg-card p-5 shadow-sm">
+              <h4 id="guide-forget-title" className="text-lg font-semibold text-balance">Forget What V Remembers?</h4>
+              <p id="guide-forget-description" className="mt-2 break-words text-sm leading-relaxed text-muted-foreground">This deletes your saved name and care preferences. It does not end this conversation.</p>
+              <div className="mt-5 flex justify-end gap-2">
+                <Button variant="secondary">Keep Memory</Button>
+                <Button variant="destructive">Forget Memory</Button>
+              </div>
+            </section>
           </SubSection>
         </Section>
       </div>
@@ -90,4 +150,14 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function SubSection({ title, children }: { title: string; children: React.ReactNode }) {
   return <div><h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>{children}</div>;
+}
+
+function StateCard({ title, copy, action, destructive = false }: { title: string; copy: string; action: string; destructive?: boolean }) {
+  return (
+    <article className={`rounded-xl border p-5 ${destructive ? "border-destructive/30 bg-destructive/10" : "border-border bg-card"}`}>
+      <h4 className="text-sm font-semibold">{title}</h4>
+      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{copy}</p>
+      <Button className="mt-4" variant={destructive ? "destructive" : "primary"}>{action}</Button>
+    </article>
+  );
 }
