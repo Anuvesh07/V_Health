@@ -48,3 +48,10 @@ def test_detects_devanagari_language_preference_request() -> None:
     proposal = detect_profile_update("अब हिंदी में बात करो", make_memory())
     assert proposal is not None
     assert proposal.language_preference == "hindi"
+
+
+def test_call_me_name_update_is_case_insensitive() -> None:
+    proposal = detect_profile_update("Please CALL ME Meera", make_memory())
+
+    assert proposal is not None
+    assert proposal.name == "Meera"

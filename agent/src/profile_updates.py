@@ -28,6 +28,7 @@ def detect_profile_update(text: str, current: CallerMemory | None) -> MemoryProp
             "age",
             "age band",
             "change my name",
+            "call me",
             "name",
             "baat karo",
             "बात करो",
@@ -62,8 +63,12 @@ def detect_profile_update(text: str, current: CallerMemory | None) -> MemoryProp
         elif "unknown" in normalized:
             age_band = "unknown"
 
-    if "name" in normalized and current.name:
-        name_match = re.search(r"(?:my name is|name is|call me|i am|i'm)\s+([a-zA-Z][a-zA-Z\s'-]{0,40})", text)
+    if ("name" in normalized or "call me" in normalized) and current.name:
+        name_match = re.search(
+            r"(?:my name is|name is|call me|i am|i'm)\s+([a-zA-Z][a-zA-Z\s'-]{0,40})",
+            text,
+            re.IGNORECASE,
+        )
         if name_match:
             name = name_match.group(1).strip()
 
