@@ -20,7 +20,7 @@ from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
@@ -216,6 +216,75 @@ def _validate_subject_id(subject_id: str) -> str:
     return value
 
 
+class _EncryptedMemoryCodec:
+    """One encryption contract shared by every durable storage adapter."""
+
+    def __init__(self, encryption_key: str) -> None:
+        if not encryption_key:
+            raise MemoryUnavailableError("MEMORY_ENCRYPTION_KEY is missing.")
+        try:
+            raw_key = base64.urlsafe_b64decode(encryption_key.encode("ascii"))
+            if len(raw_key) != 32:
+                raise ValueError
+            self._fernet = Fernet(encryption_key.encode("ascii"))
+        except (ValueError, TypeError) as cause:
+            raise MemoryUnavailableError("MEMORY_ENCRYPTION_KEY is invalid.") from cause
+        self._hmac_key = HKDF(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=None,
+            info=b"v-health/subject-lookup/v1",
+        ).derive(raw_key)
+
+    def subject_key(self, subject_id: str) -> str:
+        subject = _validate_subject_id(subject_id).encode("utf-8")
+        return hmac.new(self._hmac_key, b"subject:" + subject, hashlib.sha256).hexdigest()
+
+    def encrypt_memory(self, memory: CallerMemory) -> bytes:
+        payload = {
+            "name": memory.name,
+            "language_preference": memory.language_preference,
+            "age_band": memory.age_band,
+            "ongoing_conditions": list(memory.ongoing_conditions),
+            "previous_triage_outcome": memory.previous_triage_outcome,
+            "consented_at": _iso(memory.consented_at),
+            "last_interaction_at": _iso(memory.last_interaction_at),
+        }
+        return self._fernet.encrypt(
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
+
+    def decrypt_memory(self, encrypted: bytes) -> CallerMemory:
+        try:
+            payload = json.loads(self._fernet.decrypt(encrypted).decode("utf-8"))
+            proposal = MemoryProposal.create(
+                name=payload["name"],
+                language_preference=payload["language_preference"],
+                age_band=payload["age_band"],
+                ongoing_conditions=payload["ongoing_conditions"],
+                previous_triage_outcome=payload["previous_triage_outcome"],
+            )
+            return CallerMemory(
+                **_proposal_facts(proposal),
+                consented_at=_parse_datetime(payload["consented_at"]),
+                last_interaction_at=_parse_datetime(payload["last_interaction_at"]),
+            )
+        except (InvalidToken, KeyError, TypeError, ValueError, json.JSONDecodeError) as cause:
+            raise MemoryUnavailableError("Stored caller memory could not be read safely.") from cause
+
+    def encrypt_tombstone(self, deleted_at: datetime) -> bytes:
+        return self._fernet.encrypt(
+            json.dumps({"deleted_at": _iso(deleted_at)}, separators=(",", ":")).encode()
+        )
+
+    def decrypt_tombstone(self, encrypted: bytes) -> datetime:
+        try:
+            payload = json.loads(self._fernet.decrypt(encrypted).decode())
+            return _parse_datetime(payload["deleted_at"])
+        except (InvalidToken, KeyError, TypeError, ValueError, json.JSONDecodeError) as cause:
+            raise MemoryUnavailableError("Stored deletion metadata could not be read safely.") from cause
+
+
 class InMemoryMemoryStore:
     """A real adapter for deterministic tests and local, non-durable use."""
 
@@ -284,21 +353,7 @@ class SQLiteMemoryStore:
         *,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
-        if not encryption_key:
-            raise MemoryUnavailableError("MEMORY_ENCRYPTION_KEY is missing.")
-        try:
-            raw_key = base64.urlsafe_b64decode(encryption_key.encode("ascii"))
-            if len(raw_key) != 32:
-                raise ValueError
-            self._fernet = Fernet(encryption_key.encode("ascii"))
-        except (ValueError, TypeError) as cause:
-            raise MemoryUnavailableError("MEMORY_ENCRYPTION_KEY is invalid.") from cause
-        self._hmac_key = HKDF(
-            algorithm=hashes.SHA256(),
-            length=32,
-            salt=None,
-            info=b"v-health/subject-lookup/v1",
-        ).derive(raw_key)
+        self._codec = _EncryptedMemoryCodec(encryption_key)
         self._db_path = Path(db_path).expanduser().resolve()
         self._clock = clock
         try:
@@ -373,52 +428,19 @@ class SQLiteMemoryStore:
         )
 
     def _subject_key(self, subject_id: str) -> str:
-        subject = _validate_subject_id(subject_id).encode("utf-8")
-        return hmac.new(self._hmac_key, b"subject:" + subject, hashlib.sha256).hexdigest()
+        return self._codec.subject_key(subject_id)
 
     def _encrypt(self, memory: CallerMemory) -> bytes:
-        payload = {
-            "name": memory.name,
-            "language_preference": memory.language_preference,
-            "age_band": memory.age_band,
-            "ongoing_conditions": list(memory.ongoing_conditions),
-            "previous_triage_outcome": memory.previous_triage_outcome,
-            "consented_at": _iso(memory.consented_at),
-            "last_interaction_at": _iso(memory.last_interaction_at),
-        }
-        return self._fernet.encrypt(
-            json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        )
+        return self._codec.encrypt_memory(memory)
 
     def _decrypt(self, encrypted: bytes) -> CallerMemory:
-        try:
-            payload = json.loads(self._fernet.decrypt(encrypted).decode("utf-8"))
-            proposal = MemoryProposal.create(
-                name=payload["name"],
-                language_preference=payload["language_preference"],
-                age_band=payload["age_band"],
-                ongoing_conditions=payload["ongoing_conditions"],
-                previous_triage_outcome=payload["previous_triage_outcome"],
-            )
-            return CallerMemory(
-                **_proposal_facts(proposal),
-                consented_at=_parse_datetime(payload["consented_at"]),
-                last_interaction_at=_parse_datetime(payload["last_interaction_at"]),
-            )
-        except (InvalidToken, KeyError, TypeError, ValueError, json.JSONDecodeError) as cause:
-            raise MemoryUnavailableError("Stored caller memory could not be read safely.") from cause
+        return self._codec.decrypt_memory(encrypted)
 
     def _encrypt_tombstone(self, deleted_at: datetime) -> bytes:
-        return self._fernet.encrypt(
-            json.dumps({"deleted_at": _iso(deleted_at)}, separators=(",", ":")).encode()
-        )
+        return self._codec.encrypt_tombstone(deleted_at)
 
     def _decrypt_tombstone(self, encrypted: bytes) -> datetime:
-        try:
-            payload = json.loads(self._fernet.decrypt(encrypted).decode())
-            return _parse_datetime(payload["deleted_at"])
-        except (InvalidToken, KeyError, TypeError, ValueError, json.JSONDecodeError) as cause:
-            raise MemoryUnavailableError("Stored deletion metadata could not be read safely.") from cause
+        return self._codec.decrypt_tombstone(encrypted)
 
     def _lookup_sync(self, subject_id: str) -> CallerMemory | None:
         subject_key = self._subject_key(subject_id)
@@ -556,3 +578,201 @@ class SQLiteMemoryStore:
 
     async def forget(self, subject_id: str) -> bool:
         return await asyncio.to_thread(self._forget_sync, subject_id)
+
+
+class MongoMemoryStore:
+    """Encrypted MongoDB adapter for durable memory across agent deployments.
+
+    A profile and its deletion tombstone share one document identity.  Conditional
+    replacements make a newer Forget action win over a stale consented save.
+    """
+
+    def __init__(
+        self,
+        uri: str,
+        encryption_key: str,
+        *,
+        database_name: str = "v_health",
+        collection_name: str = "caller_memory",
+        clock: Callable[[], datetime] = utc_now,
+        client_factory: Callable[..., Any] | None = None,
+    ) -> None:
+        if not uri.strip():
+            raise MemoryUnavailableError("MONGODB_URI is missing.")
+        self._codec = _EncryptedMemoryCodec(encryption_key)
+        self._clock = clock
+        try:
+            if client_factory is None:
+                from pymongo import MongoClient
+
+                client_factory = MongoClient
+            self._client = client_factory(
+                uri,
+                serverSelectionTimeoutMS=3_000,
+                connectTimeoutMS=3_000,
+                tz_aware=True,
+            )
+            self._client.admin.command("ping")
+            self._collection = self._client[database_name][collection_name]
+            self._collection.create_index("expires_at", expireAfterSeconds=0)
+        except MemoryErrorBase:
+            raise
+        except Exception as cause:
+            raise MemoryUnavailableError(
+                "MongoDB caller memory could not be initialized."
+            ) from cause
+
+    @classmethod
+    def from_environment(cls) -> MongoMemoryStore:
+        return cls(
+            os.getenv("MONGODB_URI", ""),
+            os.getenv("MEMORY_ENCRYPTION_KEY", ""),
+            database_name=os.getenv("MONGODB_DATABASE", "v_health"),
+            collection_name=os.getenv("MONGODB_MEMORY_COLLECTION", "caller_memory"),
+        )
+
+    def _lookup_sync(self, subject_id: str) -> CallerMemory | None:
+        subject_key = self._codec.subject_key(subject_id)
+        now = self._clock()
+        try:
+            document = self._collection.find_one({"_id": subject_key})
+            if document is None or document.get("kind") != "memory":
+                return None
+            expires_at = document.get("expires_at")
+            if not isinstance(expires_at, datetime) or _utc(expires_at) <= now:
+                self._collection.delete_one(
+                    {
+                        "_id": subject_key,
+                        "kind": "memory",
+                        "event_at": document.get("event_at"),
+                        "expires_at": expires_at,
+                    }
+                )
+                return None
+            memory = replace(
+                self._codec.decrypt_memory(bytes(document["encrypted_payload"])),
+                last_interaction_at=now,
+            )
+            outcome = self._collection.replace_one(
+                {
+                    "_id": subject_key,
+                    "kind": "memory",
+                    "event_at": document.get("event_at"),
+                },
+                {
+                    "_id": subject_key,
+                    "kind": "memory",
+                    "encrypted_payload": self._codec.encrypt_memory(memory),
+                    "schema_version": SCHEMA_VERSION,
+                    "event_at": now,
+                    "expires_at": now + timedelta(days=RETENTION_DAYS),
+                },
+            )
+            if outcome.matched_count == 0:
+                return None
+            return memory
+        except MemoryErrorBase:
+            raise
+        except Exception as cause:
+            raise MemoryUnavailableError(
+                "MongoDB caller memory is temporarily unavailable."
+            ) from cause
+
+    def _save_sync(self, subject_id: str, proposal: MemoryProposal) -> CallerMemory:
+        subject_key = self._codec.subject_key(subject_id)
+        proposal = _validated_proposal(proposal)
+        now = self._clock()
+        staged_at = proposal.staged_at
+        try:
+            current = self._collection.find_one({"_id": subject_key})
+            if current is not None and current.get("kind") == "tombstone":
+                deleted_at = current.get("event_at")
+                if (
+                    not isinstance(deleted_at, datetime)
+                    or staged_at is None
+                    or staged_at <= _utc(deleted_at)
+                ):
+                    raise MemoryConflictError(
+                        "A newer Forget action invalidated this proposal."
+                    )
+            memory = CallerMemory(
+                **_proposal_facts(proposal), consented_at=now, last_interaction_at=now
+            )
+            replacement = {
+                "_id": subject_key,
+                "kind": "memory",
+                "encrypted_payload": self._codec.encrypt_memory(memory),
+                "schema_version": SCHEMA_VERSION,
+                "event_at": now,
+                "expires_at": now + timedelta(days=RETENTION_DAYS),
+            }
+            filter_query: dict[str, object] = {
+                "_id": subject_key,
+                "$or": [
+                    {"kind": {"$ne": "tombstone"}},
+                    {"event_at": {"$lt": staged_at}},
+                ],
+            }
+            outcome = self._collection.replace_one(
+                filter_query, replacement, upsert=current is None
+            )
+            if outcome.matched_count == 0 and outcome.upserted_id is None:
+                raise MemoryConflictError(
+                    "A newer Forget action invalidated this proposal."
+                )
+            return memory
+        except MemoryErrorBase:
+            raise
+        except Exception as cause:
+            if getattr(cause, "code", None) == 11000:
+                raise MemoryConflictError(
+                    "A newer Forget action invalidated this proposal."
+                ) from cause
+            raise MemoryUnavailableError(
+                "MongoDB caller memory is temporarily unavailable."
+            ) from cause
+
+    def _forget_sync(self, subject_id: str) -> bool:
+        subject_key = self._codec.subject_key(subject_id)
+        now = self._clock()
+        try:
+            current = self._collection.find_one({"_id": subject_key})
+            existed = current is not None and current.get("kind") == "memory"
+            self._collection.replace_one(
+                {"_id": subject_key},
+                {
+                    "_id": subject_key,
+                    "kind": "tombstone",
+                    "encrypted_payload": self._codec.encrypt_tombstone(now),
+                    "schema_version": SCHEMA_VERSION,
+                    "event_at": now,
+                    "expires_at": now + timedelta(days=RETENTION_DAYS),
+                },
+                upsert=True,
+            )
+            return existed
+        except Exception as cause:
+            raise MemoryUnavailableError(
+                "MongoDB caller memory is temporarily unavailable."
+            ) from cause
+
+    async def lookup(self, subject_id: str) -> CallerMemory | None:
+        return await asyncio.to_thread(self._lookup_sync, subject_id)
+
+    async def save(self, subject_id: str, proposal: MemoryProposal) -> CallerMemory:
+        return await asyncio.to_thread(self._save_sync, subject_id, proposal)
+
+    async def forget(self, subject_id: str) -> bool:
+        return await asyncio.to_thread(self._forget_sync, subject_id)
+
+
+def _utc(value: datetime) -> datetime:
+    return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def memory_store_from_environment() -> MemoryStore:
+    """Select MongoDB in deployments and encrypted SQLite for local development."""
+
+    if os.getenv("MONGODB_URI", "").strip():
+        return MongoMemoryStore.from_environment()
+    return SQLiteMemoryStore.from_environment()
