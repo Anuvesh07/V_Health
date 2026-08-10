@@ -244,3 +244,34 @@ async def test_revision_prevents_clock_skew_from_resurrecting_forgotten_memory()
     fresh = await slow.prepare("caller", proposal("Fresh Consent"))
     saved = await slow.save("caller", fresh)
     assert saved.name == "Fresh Consent"
+
+
+@pytest.mark.asyncio
+async def test_lookup_cannot_overwrite_equal_timestamp_concurrent_save():
+    client = FakeClient()
+    clock = Clock()
+    store = MongoMemoryStore(
+        "mongodb://example",
+        Fernet.generate_key().decode(),
+        clock=clock,
+        client_factory=client.factory,
+    )
+    await store.save("caller", proposal("Original"))
+    collection = client["v_health"]["caller_memory"]
+    subject_key = next(iter(collection.documents))
+
+    def install_concurrent_save():
+        document = collection.documents[subject_key]
+        current = store._codec.decrypt_memory(bytes(document["encrypted_payload"]))
+        collection.documents[subject_key] = {
+            **document,
+            "encrypted_payload": store._codec.encrypt_memory(
+                replace(current, name="Newer Consent")
+            ),
+            "revision": document["revision"] + 1,
+        }
+
+    collection.before_replace = install_concurrent_save
+
+    assert await store.lookup("caller") is None
+    assert (await store.lookup("caller")).name == "Newer Consent"

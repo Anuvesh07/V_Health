@@ -662,6 +662,7 @@ class MongoMemoryStore:
                 {
                     "_id": subject_key,
                     "kind": "memory",
+                    "revision": document.get("revision"),
                     "event_at": document.get("event_at"),
                 },
                 {
