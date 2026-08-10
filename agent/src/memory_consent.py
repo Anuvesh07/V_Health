@@ -43,7 +43,8 @@ _NEGATIVE = re.compile(
 _AFFIRMATIVE = re.compile(
     r"(?:yes|yes please|yes please do|yes i agree|yes i consent|"
     r"yes i consent please remember that|yeah|yep|sure|okay|ok|please do|"
-    r"go ahead|i agree|i consent|haan|han|haan bilkul|han bilkul|bilkul|"
+    r"go ahead|i agree|i consent|"
+    r"haan|han|haan bilkul|han bilkul|bilkul|"
     r"theek hai|thik hai|yaad rakho|haan yaad rakho|"
     r"हाँ|हां|हाँ कृपया|हां कृपया|जी हाँ|ठीक है|बिल्कुल|याद रखो|हाँ याद रखो)",
     re.IGNORECASE,
