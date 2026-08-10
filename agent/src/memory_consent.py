@@ -130,15 +130,19 @@ class CallerMemorySession:
 
     async def stage(self, proposal: MemoryProposal) -> None:
         async with self._operation_lock:
+            staged_proposal = MemoryProposal(
+                name=proposal.name,
+                language_preference=proposal.language_preference,
+                age_band=proposal.age_band,
+                ongoing_conditions=proposal.ongoing_conditions,
+                previous_triage_outcome=proposal.previous_triage_outcome,
+                staged_at=self._clock(),
+            )
+            prepare = getattr(self.store, "prepare", None)
+            if prepare is not None:
+                staged_proposal = await prepare(self.subject_id, staged_proposal)
             self.pending = PendingProposal(
-                proposal=MemoryProposal(
-                    name=proposal.name,
-                    language_preference=proposal.language_preference,
-                    age_band=proposal.age_band,
-                    ongoing_conditions=proposal.ongoing_conditions,
-                    previous_triage_outcome=proposal.previous_triage_outcome,
-                    staged_at=self._clock(),
-                )
+                proposal=staged_proposal
             )
 
     async def arm_pending(self) -> bool:

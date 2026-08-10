@@ -139,6 +139,7 @@ class MemoryProposal:
     ongoing_conditions: tuple[str, ...] = ()
     previous_triage_outcome: TriageOutcome = "unknown"
     staged_at: datetime | None = field(default=None, repr=False, compare=False)
+    store_revision: int | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def create(
@@ -177,7 +178,11 @@ def _proposal_facts(proposal: MemoryProposal) -> dict[str, object]:
 
 def _validated_proposal(proposal: MemoryProposal) -> MemoryProposal:
     validated = MemoryProposal.create(**_proposal_facts(proposal))
-    return replace(validated, staged_at=proposal.staged_at)
+    return replace(
+        validated,
+        staged_at=proposal.staged_at,
+        store_revision=proposal.store_revision,
+    )
 
 
 @dataclass(frozen=True)
@@ -664,6 +669,7 @@ class MongoMemoryStore:
                     "kind": "memory",
                     "encrypted_payload": self._codec.encrypt_memory(memory),
                     "schema_version": SCHEMA_VERSION,
+                    "revision": int(document.get("revision", 0)),
                     "event_at": now,
                     "expires_at": now + timedelta(days=RETENTION_DAYS),
                 },
@@ -678,23 +684,39 @@ class MongoMemoryStore:
                 "MongoDB caller memory is temporarily unavailable."
             ) from cause
 
+    def _prepare_sync(
+        self, subject_id: str, proposal: MemoryProposal
+    ) -> MemoryProposal:
+        subject_key = self._codec.subject_key(subject_id)
+        proposal = _validated_proposal(proposal)
+        try:
+            current = self._collection.find_one({"_id": subject_key})
+            revision = int(current.get("revision", 0)) if current is not None else 0
+            return replace(proposal, store_revision=revision)
+        except MemoryErrorBase:
+            raise
+        except Exception as cause:
+            raise MemoryUnavailableError(
+                "MongoDB caller memory is temporarily unavailable."
+            ) from cause
+
     def _save_sync(self, subject_id: str, proposal: MemoryProposal) -> CallerMemory:
         subject_key = self._codec.subject_key(subject_id)
         proposal = _validated_proposal(proposal)
         now = self._clock()
-        staged_at = proposal.staged_at
         try:
             current = self._collection.find_one({"_id": subject_key})
-            if current is not None and current.get("kind") == "tombstone":
-                deleted_at = current.get("event_at")
-                if (
-                    not isinstance(deleted_at, datetime)
-                    or staged_at is None
-                    or staged_at <= _utc(deleted_at)
-                ):
-                    raise MemoryConflictError(
-                        "A newer Forget action invalidated this proposal."
-                    )
+            current_revision = int(current.get("revision", 0)) if current is not None else 0
+            if (
+                proposal.store_revision is None
+                and current is not None
+            ) or (
+                proposal.store_revision is not None
+                and proposal.store_revision != current_revision
+            ):
+                raise MemoryConflictError(
+                    "A newer memory action invalidated this proposal."
+                )
             memory = CallerMemory(
                 **_proposal_facts(proposal), consented_at=now, last_interaction_at=now
             )
@@ -703,16 +725,18 @@ class MongoMemoryStore:
                 "kind": "memory",
                 "encrypted_payload": self._codec.encrypt_memory(memory),
                 "schema_version": SCHEMA_VERSION,
+                "revision": current_revision + 1,
                 "event_at": now,
                 "expires_at": now + timedelta(days=RETENTION_DAYS),
             }
-            filter_query: dict[str, object] = {
-                "_id": subject_key,
-                "$or": [
-                    {"kind": {"$ne": "tombstone"}},
-                    {"event_at": {"$lt": staged_at}},
-                ],
-            }
+            filter_query: dict[str, object] = {"_id": subject_key}
+            if current is not None:
+                filter_query.update(
+                    {
+                        "revision": current.get("revision"),
+                        "event_at": current.get("event_at"),
+                    }
+                )
             outcome = self._collection.replace_one(
                 filter_query, replacement, upsert=current is None
             )
@@ -734,23 +758,48 @@ class MongoMemoryStore:
 
     def _forget_sync(self, subject_id: str) -> bool:
         subject_key = self._codec.subject_key(subject_id)
-        now = self._clock()
         try:
-            current = self._collection.find_one({"_id": subject_key})
-            existed = current is not None and current.get("kind") == "memory"
-            self._collection.replace_one(
-                {"_id": subject_key},
-                {
-                    "_id": subject_key,
-                    "kind": "tombstone",
-                    "encrypted_payload": self._codec.encrypt_tombstone(now),
-                    "schema_version": SCHEMA_VERSION,
-                    "event_at": now,
-                    "expires_at": now + timedelta(days=RETENTION_DAYS),
-                },
-                upsert=True,
+            existed = False
+            for _attempt in range(3):
+                now = self._clock()
+                current = self._collection.find_one({"_id": subject_key})
+                existed = existed or (
+                    current is not None and current.get("kind") == "memory"
+                )
+                current_revision = (
+                    int(current.get("revision", 0)) if current is not None else 0
+                )
+                filter_query: dict[str, object] = {"_id": subject_key}
+                if current is not None:
+                    filter_query.update(
+                        {
+                            "revision": current.get("revision"),
+                            "event_at": current.get("event_at"),
+                        }
+                    )
+                try:
+                    outcome = self._collection.replace_one(
+                        filter_query,
+                        {
+                            "_id": subject_key,
+                            "kind": "tombstone",
+                            "encrypted_payload": self._codec.encrypt_tombstone(now),
+                            "schema_version": SCHEMA_VERSION,
+                            "revision": current_revision + 1,
+                            "event_at": now,
+                            "expires_at": now + timedelta(days=RETENTION_DAYS),
+                        },
+                        upsert=current is None,
+                    )
+                except Exception as cause:
+                    if getattr(cause, "code", None) == 11000:
+                        continue
+                    raise
+                if outcome.matched_count or outcome.upserted_id is not None:
+                    return existed
+            raise MemoryUnavailableError(
+                "MongoDB caller memory changed repeatedly during deletion."
             )
-            return existed
         except Exception as cause:
             raise MemoryUnavailableError(
                 "MongoDB caller memory is temporarily unavailable."
@@ -758,6 +807,11 @@ class MongoMemoryStore:
 
     async def lookup(self, subject_id: str) -> CallerMemory | None:
         return await asyncio.to_thread(self._lookup_sync, subject_id)
+
+    async def prepare(
+        self, subject_id: str, proposal: MemoryProposal
+    ) -> MemoryProposal:
+        return await asyncio.to_thread(self._prepare_sync, subject_id, proposal)
 
     async def save(self, subject_id: str, proposal: MemoryProposal) -> CallerMemory:
         return await asyncio.to_thread(self._save_sync, subject_id, proposal)

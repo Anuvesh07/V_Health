@@ -218,3 +218,29 @@ async def test_expiry_cleanup_cannot_delete_a_concurrently_refreshed_profile():
 
     assert await store.lookup("caller") is None
     assert collection.documents[subject_key]["kind"] == "memory"
+
+
+@pytest.mark.asyncio
+async def test_revision_prevents_clock_skew_from_resurrecting_forgotten_memory():
+    client = FakeClient()
+    key = Fernet.generate_key().decode()
+    slow_clock = Clock()
+    fast_clock = Clock()
+    fast_clock.now += timedelta(hours=2)
+    slow = MongoMemoryStore(
+        "mongodb://example", key, clock=slow_clock, client_factory=client.factory
+    )
+    fast = MongoMemoryStore(
+        "mongodb://example", key, clock=fast_clock, client_factory=client.factory
+    )
+    await slow.save("caller", proposal())
+    stale = await slow.prepare("caller", proposal("Stale Update"))
+
+    await fast.forget("caller")
+
+    with pytest.raises(MemoryConflictError):
+        await slow.save("caller", stale)
+
+    fresh = await slow.prepare("caller", proposal("Fresh Consent"))
+    saved = await slow.save("caller", fresh)
+    assert saved.name == "Fresh Consent"
