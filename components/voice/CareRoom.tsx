@@ -192,7 +192,7 @@ export function CareRoom({ session }: CareRoomProps) {
             <AnimatePresence mode="wait">
               <motion.p
                 key={session.state}
-                initial={reduceMotion ? false : { opacity: 0, y: 5 }}
+                initial={false}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -5 }}
                 className="mt-8 max-w-sm text-center text-xs leading-relaxed text-muted-foreground sm:mt-10 sm:text-sm lg:mt-12"
