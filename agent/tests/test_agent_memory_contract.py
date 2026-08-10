@@ -6,7 +6,7 @@ SOURCE = (Path(__file__).resolve().parents[1] / "src" / "agent.py").read_text(
 )
 
 
-def test_agent_registers_exactly_three_memory_tools():
+def test_agent_registers_three_memory_tools_and_one_live_data_tool():
     tree = ast.parse(SOURCE)
     decorated = []
     for node in ast.walk(tree):
@@ -18,6 +18,7 @@ def test_agent_registers_exactly_three_memory_tools():
         ):
             decorated.append(node.name)
     assert sorted(decorated) == [
+        "find_nearby_health_facilities",
         "forget_caller_memory",
         "lookup_caller_memory",
         "save_caller_memory",
@@ -46,3 +47,8 @@ def test_forget_blocks_save_for_the_same_turn_and_greeting_redacts_conditions():
     assert "self._greeting_in_progress = True" in SOURCE
     safe_lookup_branch = SOURCE.split("if not self._greeting_in_progress:", 1)[0]
     assert 'result["ongoing_conditions"]' not in safe_lookup_branch
+
+
+def test_consent_response_turn_cannot_restage_a_denied_profile_update():
+    assert "consent_turn_consumed = True" in SOURCE
+    assert "and not consent_turn_consumed" in SOURCE

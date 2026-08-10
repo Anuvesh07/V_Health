@@ -71,3 +71,12 @@ def test_speech_style_avoids_screen_first_output() -> None:
     assert "two to five short sentences" in normalized
     assert "ask one question at a time" in normalized
     assert "avoid bullet lists" in normalized
+
+
+def test_prompt_calls_live_facility_tool_at_the_right_time_and_fails_safely() -> None:
+    normalized = " ".join(SYSTEM_PROMPT.lower().split())
+    assert "call find_nearby_health_facilities" in normalized
+    assert "never delay emergency escalation" in normalized
+    assert "openstreetmap" in normalized
+    assert "when the live lookup was checked" in normalized
+    assert "never invent a facility" in normalized
