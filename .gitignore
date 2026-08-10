@@ -24,6 +24,7 @@ agent/.pytest_cache/
 *.sqlite3-shm
 *.sqlite3-wal
 agent/data/
+agent/tmp_*.py
 .codex/
 .agents/
 .DS_Store
