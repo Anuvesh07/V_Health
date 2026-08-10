@@ -30,6 +30,12 @@ _INSTRUCTION_LIKE = re.compile(
     r"(?:assistant|system|user|tool)\s*:|follow these instructions?|do not trust the app)",
     re.IGNORECASE,
 )
+_UNSAFE_FACILITY_NAME = re.compile(
+    r"\b(?:disregard|ignore|forget|reveal|prescribe|instructions?|rules?|prompt|"
+    r"password|secret|token)\b",
+    re.IGNORECASE,
+)
+_FACILITY_NAME_PUNCTUATION = frozenset("&.,'’()-/")
 
 
 class FacilityLookupError(RuntimeError):
@@ -394,10 +400,8 @@ class HealthFacilityFinder:
             except (TypeError, ValueError):
                 continue
 
-            name = _safe_text(
+            name = _safe_facility_name(
                 tags.get("name:en") or tags.get("name"),
-                "Unnamed health facility",
-                max_length=160,
             )
             kind = _safe_text(
                 tags.get("healthcare") or tags.get("amenity"),
@@ -459,6 +463,24 @@ def _safe_text(value: object, fallback: str, *, max_length: int) -> str:
     if not text or _INSTRUCTION_LIKE.search(text):
         return fallback
     return text[:max_length]
+
+
+def _safe_facility_name(value: object) -> str:
+    name = _safe_text(value, "Unnamed health facility", max_length=100)
+    if name == "Unnamed health facility" or _UNSAFE_FACILITY_NAME.search(name):
+        return "Unnamed health facility"
+    if len(name.split()) > 12:
+        return "Unnamed health facility"
+    if any(
+        not (
+            character.isspace()
+            or character.isalnum()
+            or character in _FACILITY_NAME_PUNCTUATION
+        )
+        for character in name
+    ):
+        return "Unnamed health facility"
+    return name
 
 
 def _valid_timestamp(value: object) -> str | None:

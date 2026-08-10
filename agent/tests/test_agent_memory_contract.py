@@ -52,3 +52,8 @@ def test_forget_blocks_save_for_the_same_turn_and_greeting_redacts_conditions():
 def test_consent_response_turn_cannot_restage_a_denied_profile_update():
     assert "consent_turn_consumed = True" in SOURCE
     assert "and not consent_turn_consumed" in SOURCE
+
+
+def test_facility_payload_is_published_to_ui_but_not_returned_to_the_model():
+    assert '"status": payload["status"]' in SOURCE
+    assert '"instruction": payload["instruction"]' in SOURCE
