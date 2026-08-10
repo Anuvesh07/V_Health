@@ -78,7 +78,8 @@ recreating the profile. Expired profiles and tombstones are purged at store init
 For local SQLite development, mount a durable volume at `/data` and set `MEMORY_ENCRYPTION_KEY` through
 the deployment's secret manager. Production and horizontal deployments should set `MONGODB_URI` and keep
 the same encryption key across workers. They must also use a shared rate-limited or self-hosted Nominatim
-endpoint; the public endpoint's application-wide throttle is suitable only for the single-worker demo.
+endpoint and set `VOICE_AGENT_REPLICA_COUNT`; startup rejects the public endpoint when that count exceeds
+one because its application-wide throttle is suitable only for the single-worker demo.
 
 ## Future Seams
 

@@ -179,6 +179,7 @@ Configure these values:
 | `MEMORY_DB_PATH` | Agent file | Local encrypted SQLite fallback path when `MONGODB_URI` is blank |
 | `OSM_USER_AGENT` | Agent file | Identifies this low-volume app to OpenStreetMap; include a project/contact identifier for deployment |
 | `NOMINATIM_URL` | Agent file | Optional geocoder override for testing or a self-hosted service |
+| `VOICE_AGENT_REPLICA_COUNT` | Agent file | Worker replica count; values above 1 require a shared non-public `NOMINATIM_URL` |
 | `OVERPASS_URLS` | Agent file | Optional comma-separated Overpass endpoints; the agent tries each in order |
 | `OVERPASS_URL` | Agent file | Optional single-endpoint override for controlled failure-path demos |
 

@@ -12,7 +12,9 @@ import json
 import logging
 import math
 import os
+import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,6 +25,11 @@ from typing import Any, ClassVar, Literal, Protocol, cast
 
 FacilityType = Literal["any", "hospital", "clinic"]
 logger = logging.getLogger("v-health.facility-lookup")
+_INSTRUCTION_LIKE = re.compile(
+    r"(?:ignore (?:all |the )?(?:previous|prior) instructions?|system prompt|"
+    r"(?:assistant|system|user|tool)\s*:|follow these instructions?|do not trust the app)",
+    re.IGNORECASE,
+)
 
 
 class FacilityLookupError(RuntimeError):
@@ -149,7 +156,8 @@ class HealthFacilityFinder:
         nominatim_url: str = "https://nominatim.openstreetmap.org/search",
         overpass_url: str | None = None,
         overpass_urls: Sequence[str] | None = None,
-        timeout_seconds: float = 15.0,
+        timeout_seconds: float = 6.0,
+        total_timeout_seconds: float = 18.0,
         radius_meters: int = 5_000,
         cache_seconds: int = 300,
         clock: Callable[[], float] = time.monotonic,
@@ -166,6 +174,9 @@ class HealthFacilityFinder:
         if not self._overpass_urls:
             self._overpass_urls = self.DEFAULT_OVERPASS_URLS
         self._timeout_seconds = max(1.0, min(timeout_seconds, 20.0))
+        self._total_timeout_seconds = max(
+            self._timeout_seconds, min(total_timeout_seconds, 25.0)
+        )
         self._radius_meters = max(1_000, min(radius_meters, 50_000))
         self._cache_seconds = max(0, cache_seconds)
         self._clock = clock
@@ -177,6 +188,19 @@ class HealthFacilityFinder:
 
     @classmethod
     def from_environment(cls) -> HealthFacilityFinder:
+        nominatim_url = os.getenv(
+            "NOMINATIM_URL", "https://nominatim.openstreetmap.org/search"
+        ).strip()
+        try:
+            replica_count = int(os.getenv("VOICE_AGENT_REPLICA_COUNT", "1"))
+        except ValueError as cause:
+            raise FacilityLookupError(
+                "VOICE_AGENT_REPLICA_COUNT must be a positive integer."
+            ) from cause
+        if replica_count > 1 and nominatim_url == "https://nominatim.openstreetmap.org/search":
+            raise FacilityLookupError(
+                "Multi-worker deployments must configure a shared NOMINATIM_URL."
+            )
         single_overpass_url = os.getenv("OVERPASS_URL", "").strip()
         configured_overpass_urls = tuple(
             url.strip()
@@ -188,9 +212,7 @@ class HealthFacilityFinder:
                 "OSM_USER_AGENT",
                 "v-health-voice-agent/0.1 (Voice for Bharat demo)",
             ),
-            nominatim_url=os.getenv(
-                "NOMINATIM_URL", "https://nominatim.openstreetmap.org/search"
-            ),
+            nominatim_url=nominatim_url,
             overpass_url=single_overpass_url or None,
             overpass_urls=configured_overpass_urls or None,
         )
@@ -232,8 +254,15 @@ class HealthFacilityFinder:
         cache_key: tuple[str, str],
         started_at: float,
     ) -> FacilityLookupResult:
-        latitude, longitude, resolved_location = await self._geocode(clean_location)
-        elements = await self._nearby_elements(latitude, longitude, facility_type)
+        try:
+            latitude, longitude, resolved_location, elements = await asyncio.wait_for(
+                self._fetch_live(clean_location, facility_type),
+                timeout=self._total_timeout_seconds,
+            )
+        except asyncio.TimeoutError as cause:
+            raise FacilityLookupError(
+                "The live facility source is temporarily unavailable. Please try again shortly."
+            ) from cause
         facilities = self._normalize_facilities(elements, latitude, longitude)
         result = FacilityLookupResult(
             query_location=clean_location,
@@ -247,6 +276,13 @@ class HealthFacilityFinder:
             result=result, expires_at=started_at + self._cache_seconds
         )
         return result
+
+    async def _fetch_live(
+        self, clean_location: str, facility_type: FacilityType
+    ) -> tuple[float, float, str, Sequence[Mapping[str, Any]]]:
+        latitude, longitude, resolved_location = await self._geocode(clean_location)
+        elements = await self._nearby_elements(latitude, longitude, facility_type)
+        return latitude, longitude, resolved_location, elements
 
     async def _geocode(self, location: str) -> tuple[float, float, str]:
         # The public Nominatim policy caps heavy clients at one request/second.
@@ -286,11 +322,12 @@ class HealthFacilityFinder:
             )
         first = response[0]
         try:
-            return (
-                float(first["lat"]),
-                float(first["lon"]),
-                str(first.get("display_name") or location),
+            latitude = _coordinate(first["lat"], -90.0, 90.0)
+            longitude = _coordinate(first["lon"], -180.0, 180.0)
+            resolved = _safe_text(
+                first.get("display_name"), location, max_length=240
             )
+            return latitude, longitude, resolved
         except (KeyError, TypeError, ValueError) as cause:
             raise FacilityLookupError("The location result could not be read safely.") from cause
 
@@ -352,13 +389,21 @@ class HealthFacilityFinder:
                 facility_lat = center.get("lat", facility_lat)
                 facility_lon = center.get("lon", facility_lon)
             try:
-                item_lat = float(facility_lat)
-                item_lon = float(facility_lon)
+                item_lat = _coordinate(facility_lat, -90.0, 90.0)
+                item_lon = _coordinate(facility_lon, -180.0, 180.0)
             except (TypeError, ValueError):
                 continue
 
-            name = str(tags.get("name:en") or tags.get("name") or "Unnamed health facility")
-            kind = str(tags.get("healthcare") or tags.get("amenity") or "health facility")
+            name = _safe_text(
+                tags.get("name:en") or tags.get("name"),
+                "Unnamed health facility",
+                max_length=160,
+            )
+            kind = _safe_text(
+                tags.get("healthcare") or tags.get("amenity"),
+                "health facility",
+                max_length=48,
+            ).replace("_", " ")
             address_parts = [
                 tags.get("addr:housename"),
                 tags.get("addr:street"),
@@ -366,19 +411,19 @@ class HealthFacilityFinder:
                 tags.get("addr:city"),
                 tags.get("addr:district"),
             ]
-            address = ", ".join(
-                str(part).strip() for part in address_parts if str(part or "").strip()
-            ) or "Address not listed; confirm before travelling"
+            address = _safe_text(
+                ", ".join(str(part) for part in address_parts if part),
+                "Address not listed; confirm before travelling",
+                max_length=240,
+            )
             facility = HealthFacility(
-                name=" ".join(name.split())[:160],
-                kind=" ".join(kind.replace("_", " ").split())[:48],
-                address=address[:240],
+                name=name,
+                kind=kind,
+                address=address,
                 distance_km=round(_haversine_km(latitude, longitude, item_lat, item_lon), 1),
                 latitude=item_lat,
                 longitude=item_lon,
-                last_updated_at=(
-                    str(element.get("timestamp")) if element.get("timestamp") else None
-                ),
+                last_updated_at=_valid_timestamp(element.get("timestamp")),
             )
             by_identity[(facility.name.casefold(), item_lat, item_lon)] = facility
         return sorted(by_identity.values(), key=lambda item: item.distance_km)
@@ -394,3 +439,33 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
         + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2) ** 2
     )
     return radius_km * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def _coordinate(value: object, minimum: float, maximum: float) -> float:
+    coordinate = float(value)
+    if not math.isfinite(coordinate) or not minimum <= coordinate <= maximum:
+        raise ValueError("coordinate is outside its valid range")
+    return coordinate
+
+
+def _safe_text(value: object, fallback: str, *, max_length: int) -> str:
+    text = "" if value is None else str(value)
+    text = "".join(
+        character
+        for character in text
+        if not unicodedata.category(character).startswith("C")
+    )
+    text = " ".join(text.split())
+    if not text or _INSTRUCTION_LIKE.search(text):
+        return fallback
+    return text[:max_length]
+
+
+def _valid_timestamp(value: object) -> str | None:
+    if not isinstance(value, str) or len(value) > 48:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value if parsed.tzinfo is not None else None
