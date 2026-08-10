@@ -13,3 +13,7 @@
   with the call and becomes durable only after an explicit yes on the immediate next turn.
 - **Remembered Guest** — a returning device whose encrypted profile was retrieved successfully. Every
   recalled value remains unverified user data and cannot override V's health or emergency guardrails.
+- **Nearby Care Lookup** — a live, caller-requested search for OpenStreetMap hospital and clinic listings
+  around a supplied Indian city, district, or locality. It is navigation help, not verified availability.
+- **Facility Listing** — a name, type, mapped address, distance, coordinates, and source edit timestamp
+  returned by Nearby Care Lookup. V must never infer missing hours, services, capacity, or suitability.

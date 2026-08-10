@@ -1,12 +1,34 @@
-# Day 4 — Consent-First Persistent Caller Memory
+# Day 5 — Live Health-Facility Tools
 
-This project contains the Day 4 voice-care experience for Murf AI's Voice for Bharat Challenge 2026. It keeps V's Day 3 session, safety, and Devanagari-first voice behavior while adding encrypted, consent-first memory for returning callers.
+This project contains the Day 5 voice-care experience for Murf AI's Voice for Bharat Challenge 2026. It keeps V's consent-first caller memory and adds a real function call for nearby health-facility listings.
+
+## Live Nearby-Care Tool
+
+When a caller asks for a nearby hospital or clinic and supplies an Indian city, district, or locality,
+V calls `find_nearby_health_facilities`. The tool geocodes the place with OpenStreetMap Nominatim,
+queries nearby hospital and clinic listings through Overpass, calculates distance, and returns the 3
+nearest listings. V speaks those results naturally and the Care Room shows them on screen.
+
+**Data status: live, not local.** Every lookup includes the UTC time it was checked, each available
+listing-record edit timestamp, and identifies OpenStreetMap as its source. A fresh lookup can still return
+an old listing record. It does not verify current opening hours, capacity, services, or suitability, so V
+always asks the caller to confirm before travelling.
+
+The network adapter uses explicit timeouts, an identifying user agent, Nominatim rate limiting, and a
+5-minute in-process cache. If geocoding fails, no listings are found, or either data source times out,
+V speaks a useful fallback and the interface shows the failure. It never invents a facility.
+
+The default public Nominatim endpoint is for this low-volume, single-worker demo. Its 1-request/second
+policy applies to the whole application, not each replica. Before horizontally scaling the voice worker,
+set `NOMINATIM_URL` to a shared rate-limited proxy, managed provider, or self-hosted Nominatim instance.
 
 ## Consent-First Caller Memory
 
 A one-year HTTP-only, SameSite cookie carries an opaque device UUID. The web server signs that UUID into
 LiveKit dispatch metadata while the participant identity remains unique to each room. The agent hashes the
-UUID with HMAC before lookup and encrypts the bounded profile payload with Fernet before SQLite persistence.
+UUID with HMAC before lookup and encrypts the bounded profile payload with Fernet before persistence.
+MongoDB is the production store when `MONGODB_URI` is configured. Encrypted SQLite remains the local
+development fallback until MongoDB credentials are added.
 
 V may remember only a name, English/Hindi/Hinglish preference, age band, up to 4 confirmed ongoing-condition
 labels, and the previous care level. It never stores audio, transcripts, symptom narratives, diagnoses,
@@ -96,6 +118,9 @@ Implemented behavior includes:
 - Read-only transcript preservation after ending, cleared only by Start Again
 - Transcript-only scrolling with manual-history preservation and Jump To Latest
 - Actionable, categorized microphone, connection, provider, and message errors
+- Live OpenStreetMap hospital and clinic lookup with checked time and graceful failure
+- Nearest-first facility cards with distance, address, map link, and source attribution
+- Encrypted MongoDB caller memory for multi-restart and multi-worker deployments
 
 Provider credentials remain on the server and are never included in the browser bundle.
 
@@ -148,7 +173,14 @@ Configure these values:
 | `LIVEKIT_AGENT_NAME` | Root file | Agent dispatch name; defaults to `v-health` |
 | `MURF_API_KEY` | Agent file | Murf Falcon 2 authentication |
 | `MEMORY_ENCRYPTION_KEY` | Agent file | URL-safe Fernet key used for profile encryption and HMAC subject keys |
-| `MEMORY_DB_PATH` | Agent file | Durable SQLite path; defaults to `agent/data/caller-memory.sqlite3` |
+| `MONGODB_URI` | Agent file | MongoDB connection string; when set, MongoDB becomes the caller-memory store |
+| `MONGODB_DATABASE` | Agent file | MongoDB database; defaults to `v_health` |
+| `MONGODB_MEMORY_COLLECTION` | Agent file | MongoDB collection; defaults to `caller_memory` |
+| `MEMORY_DB_PATH` | Agent file | Local encrypted SQLite fallback path when `MONGODB_URI` is blank |
+| `OSM_USER_AGENT` | Agent file | Identifies this low-volume app to OpenStreetMap; include a project/contact identifier for deployment |
+| `NOMINATIM_URL` | Agent file | Optional geocoder override for testing or a self-hosted service |
+| `OVERPASS_URLS` | Agent file | Optional comma-separated Overpass endpoints; the agent tries each in order |
+| `OVERPASS_URL` | Agent file | Optional single-endpoint override for controlled failure-path demos |
 
 A Murf key beginning with `ap2_` belongs in `MURF_API_KEY`. It is not a LiveKit API key. LiveKit project credentials include a separate API secret because they sign participant tokens and authenticate the worker.
 
@@ -159,11 +191,11 @@ agent/.venv/Scripts/python.exe -c "from cryptography.fernet import Fernet; print
 ```
 
 Keep the same key for the lifetime of the database. Losing or rotating it without a migration makes existing
-profiles unreadable. In Docker, mount a durable volume at `/data`; the image defaults
-`MEMORY_DB_PATH` to `/data/caller-memory.sqlite3`.
-
-Run the SQLite demo with exactly 1 worker replica and 1 persistent volume. Do not horizontally scale this
-adapter or place the database on ephemeral container storage; use a shared Postgres adapter first.
+profiles unreadable. You can leave `MONGODB_URI` blank while developing; V then uses encrypted SQLite at
+`MEMORY_DB_PATH`. Before deploying multiple workers, set the MongoDB credentials in your secret manager
+and configure a shared or self-hosted geocoder as described above.
+When MongoDB is configured but unreachable, memory reports unavailable instead of silently writing to a
+different local store.
 
 ## Run the Application
 
@@ -272,3 +304,32 @@ written under `.qa/day4-memory`. The demo shot list and ready-to-edit LinkedIn c
 
 For the Hindi returning-greeting case, run both phases with `QA_MEMORY_LANGUAGE=hindi` and a separate
 `QA_MEMORY_STATE` path. The return phase asserts that V's greeting contains Devanagari.
+
+## Day 5 Validation and Demo
+
+Check the real public data path without starting LiveKit:
+
+```powershell
+agent/.venv/Scripts/python.exe scripts/day5_tool_qa.py "Indiranagar, Bengaluru"
+```
+
+Then start the web app and voice worker and ask: **“Find a nearby hospital in Indiranagar,
+Bengaluru.”** V should call the tool automatically, speak up to 3 nearest listings, state when the
+lookup was checked, and show the same listings in the conversation rail.
+
+With both processes running, automate that connected typed question and save a screenshot:
+
+```powershell
+node scripts/day5_live_qa.mjs
+```
+
+To record the failure path, temporarily start the worker with an unreachable endpoint:
+
+```powershell
+$env:OVERPASS_URL = "http://127.0.0.1:9/unavailable"
+uv run python src/agent.py dev
+```
+
+Ask the same question. V should say the live source is unavailable and suggest a local helpline or
+nearby person; it must not name a facility. Clear `OVERPASS_URL` before the successful take. The
+video shot list and LinkedIn copy are in [`docs/DAY5_DEMO.md`](docs/DAY5_DEMO.md).

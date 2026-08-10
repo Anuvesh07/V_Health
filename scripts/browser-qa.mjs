@@ -203,6 +203,29 @@ async function inspectShortViewport(viewport, name) {
   await context.close();
 }
 
+async function inspectDay5ToolCards(viewport, name) {
+  const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  await page.goto(`${baseUrl}/design-guide`, { waitUntil: "networkidle" });
+  const section = page.getByRole("heading", { name: "Live Facility Tool" });
+  await section.scrollIntoViewIfNeeded();
+  report.checks[`${name}:day5SectionVisible`] = await section.isVisible();
+  report.checks[`${name}:nearestResultVisible`] = await page.getByText("Chinmaya Mission Hospital", { exact: true }).isVisible();
+  report.checks[`${name}:failureVisible`] = await page.getByText("Live Listings Unavailable", { exact: true }).isVisible();
+  report.checks[`${name}:sourceTimestampVisible`] = await page.getByText(/Listing record last edited/).first().isVisible();
+  report.checks[`${name}:noHorizontalOverflow`] = await page.evaluate(
+    () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+  );
+  const axe = await new AxeBuilder({ page }).analyze();
+  report.accessibility[name] = axe.violations.map((violation) => ({
+    id: violation.id,
+    impact: violation.impact,
+    targets: violation.nodes.flatMap((node) => node.target),
+  }));
+  await page.screenshot({ path: path.join(outputDir, `${name}.png`), fullPage: false });
+  await context.close();
+}
+
 try {
   await inspect({ width: 1440, height: 900 }, "desktop");
   await inspect({ width: 768, height: 1024 }, "tablet");
@@ -210,6 +233,8 @@ try {
   await inspectShortViewport({ width: 667, height: 320 }, "mobile-landscape");
   await inspectShortViewport({ width: 320, height: 256 }, "zoomed-reflow");
   await inspectShortViewport({ width: 1280, height: 400 }, "short-wide-reflow");
+  await inspectDay5ToolCards({ width: 1440, height: 900 }, "day5-tool-desktop");
+  await inspectDay5ToolCards({ width: 375, height: 812 }, "day5-tool-mobile");
   await inspectMicrophoneDenial();
 } finally {
   await browser.close();

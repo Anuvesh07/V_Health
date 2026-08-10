@@ -14,7 +14,12 @@ flowchart LR
   Web -->|HTTP-only device UUID| Dispatch[Signed Dispatch Metadata]
   Dispatch --> Agent
   Agent -->|3 bounded tools| Memory[MemoryStore]
-  Memory --> SQLite[Encrypted SQLite]
+  Memory --> Mongo[Encrypted MongoDB]
+  Memory -. local fallback .-> SQLite[Encrypted SQLite]
+  Agent -->|1 live lookup tool| Finder[HealthFacilityFinder]
+  Finder --> Nominatim[OpenStreetMap Nominatim]
+  Finder --> Overpass[OpenStreetMap Overpass]
+  Agent -->|timestamped result attributes| Web
 ```
 
 ## Deep Modules
@@ -23,10 +28,13 @@ flowchart LR
 - `VHealthAgent` is the conversational interface. STT, reasoning, and Murf TTS remain internal to its implementation.
 - `Care Summary` is a domain shape rather than provider output. A later parser or clinical workflow can change behind this seam without reshaping the interface.
 - `/api/connection-details` keeps room creation, dispatch, credentials, and short-lived token generation on the server.
-- `MemoryStore` is the asynchronous interface around caller recall. `SQLiteMemoryStore` is the durable
-  implementation and `InMemoryMemoryStore` is a second real adapter used by tests.
+- `MemoryStore` is the asynchronous interface around caller recall. `MongoMemoryStore` is the shared
+  production implementation, `SQLiteMemoryStore` is the local durable adapter, and
+  `InMemoryMemoryStore` is the deterministic test adapter.
 - `CallerMemorySession` owns proposal staging and immediate-next-turn consent. This depth keeps consent,
   validation, and commit rules out of the conversational surface.
+- `HealthFacilityFinder` owns geocoding, Overpass query syntax, rate limiting, caching, timestamps,
+  distance sorting, and normalized failures behind one lookup interface.
 
 ## Safety & Privacy
 
@@ -55,23 +63,25 @@ move an ended session into reconnecting, so the UI can evolve independently of t
 
 SQLite uses WAL mode, a 5-second busy timeout, atomic UPSERTs, a schema version, and one connection per
 operation. Database work runs through `asyncio.to_thread`, so it cannot block the realtime voice loop.
-Storage errors fail open: V continues with the Day 3 health behavior while the UI reports Memory Unavailable.
+Storage errors fail open: V continues with the health behavior while the UI reports Memory Unavailable.
+
+MongoDB stores the same HMAC subject key and Fernet payload as SQLite. A TTL index removes expired
+documents, while reads still enforce expiry immediately. A profile and its deletion tombstone share one
+document identity; conditional replacement keeps a newer Forget action from being overwritten by a stale save.
+If `MONGODB_URI` is configured but unreachable, the adapter fails unavailable and does not write to SQLite.
 
 The application speaks the canonical fact-and-retention disclosure itself. A proposal accepts consent only
 after that speech completes; an interruption leaves it unarmed. Forget clears session proposals first and
 writes an encrypted 90-day deletion tombstone, preventing a proposal from an older concurrent room from
 recreating the profile. Expired profiles and tombstones are purged at store initialization and every operation.
 
-In containers, mount a durable volume at `/data` and set `MEMORY_ENCRYPTION_KEY` through the deployment's
-secret manager. Replacing SQLite with Postgres later requires another `MemoryStore` implementation, not
-changes to the agent tools or frontend.
-
-The SQLite Day 4 deployment must run exactly 1 worker replica against 1 persistent volume. Horizontal
-replicas and ephemeral/rescheduled volumes are unsupported; move to a shared Postgres adapter before scaling.
+For local SQLite development, mount a durable volume at `/data` and set `MEMORY_ENCRYPTION_KEY` through
+the deployment's secret manager. Production and horizontal deployments should set `MONGODB_URI` and keep
+the same encryption key across workers. They must also use a shared rate-limited or self-hosted Nominatim
+endpoint; the public endpoint's application-wide throttle is suitable only for the single-worker demo.
 
 ## Future Seams
 
 - Add a second Care Summary adapter before extracting a generalized parser interface.
-- Add verified nearby-care search behind a location consent step.
-- Add a hosted Postgres `MemoryStore` adapter for multi-worker deployments.
+- Add a government-verified facility source as a second `HealthFacilityFinder` adapter.
 - Add language packs as prompt/voice/STT configuration rather than conditionals in UI components.
