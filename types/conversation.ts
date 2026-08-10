@@ -61,10 +61,31 @@ export type HealthGuidance = {
   nearbyCare: string;
 };
 
+export type HealthFacility = {
+  name: string;
+  kind: string;
+  address: string;
+  distance_km: number;
+  latitude: number;
+  longitude: number;
+  last_updated_at: string | null;
+};
+
+export type FacilityLookup = {
+  status: "available" | "none-found" | "unavailable";
+  query_location?: string;
+  resolved_location?: string;
+  checked_at?: string;
+  source?: string;
+  facilities: HealthFacility[];
+  message?: string;
+};
+
 export type VoiceSession = {
   state: VoiceState;
   messages: ConversationMessage[];
   guidance: HealthGuidance | null;
+  facilities?: FacilityLookup | null;
   isMuted: boolean;
   isConnected: boolean;
   error: VoiceError | null;

@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/Button";
 import { VitalHalo } from "@/components/voice/VitalHalo";
 import { HealthGuidanceCard } from "@/components/voice/HealthGuidanceCard";
 import { MemoryStatusControl } from "@/components/voice/MemoryStatusControl";
-import type { HealthGuidance, MemoryStatus, VoiceState } from "@/types/conversation";
+import { FacilityResultsCard } from "@/components/voice/FacilityResultsCard";
+import type { FacilityLookup, HealthGuidance, MemoryStatus, VoiceState } from "@/types/conversation";
 
 const haloStates: VoiceState[] = [
   "idle",
@@ -36,6 +37,18 @@ const exampleGuidance: HealthGuidance = {
   urgency: "clinic-soon",
   whenToVisit: "Visit a clinic if the fever rises or lasts more than 3 days.",
   nearbyCare: "Nearest Primary Health Centre",
+};
+
+const exampleFacilities: FacilityLookup = {
+  status: "available",
+  query_location: "Indiranagar, Bengaluru",
+  resolved_location: "Indiranagar, Bengaluru, Karnataka, India",
+  checked_at: "2026-08-10T10:30:00+00:00",
+  source: "OpenStreetMap via Nominatim and Overpass",
+  facilities: [
+    { name: "Chinmaya Mission Hospital", kind: "hospital", address: "CMH Road, Indiranagar, Bengaluru", distance_km: 1.2, latitude: 12.978, longitude: 77.646, last_updated_at: "2026-07-18T08:12:04Z" },
+    { name: "Sir C. V. Raman General Hospital", kind: "hospital", address: "80 Feet Road, Indiranagar, Bengaluru", distance_km: 2.4, latitude: 12.985, longitude: 77.66, last_updated_at: "2026-06-02T11:45:10Z" },
+  ],
 };
 
 export default function DesignGuidePage() {
@@ -119,6 +132,15 @@ export default function DesignGuidePage() {
         <Section title="Health Guidance">
           <SubSection title="Clinic-Soon Composition">
             <div className="max-w-md"><HealthGuidanceCard guidance={exampleGuidance} /></div>
+          </SubSection>
+        </Section>
+
+        <Section title="Live Facility Tool">
+          <SubSection title="Nearest-First Result">
+            <div className="max-w-md"><FacilityResultsCard result={exampleFacilities} /></div>
+          </SubSection>
+          <SubSection title="Graceful Failure">
+            <div className="max-w-md"><FacilityResultsCard result={{ status: "unavailable", facilities: [], message: "The live facility source is temporarily unavailable. Try again or call a local health helpline." }} /></div>
           </SubSection>
         </Section>
 

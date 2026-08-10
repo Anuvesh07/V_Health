@@ -8,6 +8,7 @@ import type { ConversationMessage, MemoryStatus, PipelineDiagnostic, PipelineSta
 import { normalizeAgentState } from "@/lib/voice-state";
 import { logPipeline } from "@/lib/logger";
 import { isTranscriptionStreaming } from "@/lib/transcription";
+import { parseFacilityLookup } from "@/lib/facility-result";
 import {
   microphoneErrorFromCause,
   messageError,
@@ -57,6 +58,10 @@ export function useLiveSession(
     : "checking";
   const memoryStatusRef = useRef(memoryStatus);
   memoryStatusRef.current = memoryStatus;
+  const facilities = useMemo(
+    () => parseFacilityLookup(assistant.agentAttributes?.["v.tool.facilities.result"]),
+    [assistant.agentAttributes],
+  );
 
   useEffect(() => {
     const waiter = forgetWaiterRef.current;
@@ -187,6 +192,7 @@ export function useLiveSession(
     state,
     messages,
     guidance: null,
+    facilities,
     isMuted,
     isConnected: room.state === "connected",
     error: error || externalError,

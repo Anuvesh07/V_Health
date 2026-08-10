@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 const urgencyCopy = {
   "self-care": { label: "Home Care", className: "bg-primary/12 text-primary border-primary/25" },
-  "clinic-soon": { label: "Clinic Soon", className: "bg-warning/12 text-warning border-warning/25" },
+  "clinic-soon": { label: "Clinic Soon", className: "bg-warning/12 text-foreground border-warning/35" },
   urgent: { label: "Urgent Care", className: "bg-destructive/12 text-destructive border-destructive/25" },
 };
 

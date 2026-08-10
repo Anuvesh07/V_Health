@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, MessageCircleMore, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Button } from "@/components/ui/Button";
 import { HealthGuidanceCard } from "@/components/voice/HealthGuidanceCard";
+import { FacilityResultsCard } from "@/components/voice/FacilityResultsCard";
 import { useTranscriptScroll } from "@/hooks/useTranscriptScroll";
 import type { VoiceSession } from "@/types/conversation";
 
@@ -14,7 +15,7 @@ export function ConversationRail({ session }: { session: VoiceSession }) {
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const lastMessage = session.messages.at(-1);
-  const contentKey = `${session.messages.length}:${lastMessage?.id || "empty"}:${lastMessage?.text.length || 0}:${session.guidance?.id || "none"}`;
+  const contentKey = `${session.messages.length}:${lastMessage?.id || "empty"}:${lastMessage?.text.length || 0}:${session.guidance?.id || "none"}:${session.facilities?.checked_at || session.facilities?.status || "none"}`;
   const streaming = Boolean(lastMessage?.streaming);
   const {
     viewportRef,
@@ -127,6 +128,7 @@ export function ConversationRail({ session }: { session: VoiceSession }) {
             </div>
           ) : null}
           {session.guidance ? <HealthGuidanceCard guidance={session.guidance} /> : null}
+          {session.facilities ? <FacilityResultsCard result={session.facilities} /> : null}
         </div>
 
         {!pinned ? (
