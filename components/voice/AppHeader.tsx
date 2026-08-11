@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Ref } from "react";
-import { HeartPulse, Languages, LockKeyhole, Moon, Sun } from "lucide-react";
+import { HeartPulse, Languages, LockKeyhole, Moon, PhoneOutgoing, Sun } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { MemoryStatusControl } from "@/components/voice/MemoryStatusControl";
 import type { VoiceMemory } from "@/types/conversation";
@@ -64,6 +64,14 @@ export function AppHeader({
           disabled={forgetPending}
           triggerRef={forgetTriggerRef}
         />
+        <a
+          href="/outbound"
+          className="focus-ring inline-flex size-11 min-h-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+          aria-label="Open outbound call console"
+          title="Outbound call console"
+        >
+          <PhoneOutgoing className="size-4" aria-hidden="true" />
+        </a>
         <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label={isDark ? "Use light theme" : "Use dark theme"}>
           {isDark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
         </Button>
