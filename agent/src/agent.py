@@ -2,12 +2,16 @@ import asyncio
 import json
 import logging
 import os
+import re
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
+from livekit import api
 from livekit.agents import (
+    AMD,
     Agent,
     AgentServer,
     AgentSession,
@@ -44,6 +48,24 @@ from memory_consent import (
     consent_disclosure,
     disclosure_was_heard,
 )
+from outbound_calls import (
+    CallOutcome,
+    MongoSuppressionStore,
+    OutboundCallContext,
+    OutboundCallError,
+    SuppressionStore,
+    build_outbound_dial_plan,
+    classify_amd_outcome,
+    classify_disconnect_outcome,
+    classify_sip_outcome,
+    is_opt_out_request,
+    is_wrong_person,
+    opening_script,
+    opt_out_confirmation,
+    parse_outbound_metadata,
+    voicemail_script,
+    wrong_person_confirmation,
+)
 from policy import (
     is_hindi_english_code_mixed,
     model_facing_turn_content,
@@ -66,6 +88,9 @@ from voice_config import (
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env.local")
 logger = logging.getLogger("v-health")
+# LiveKit's development logger enables DEBUG globally. PyMongo heartbeats then
+# flood the terminal every ten seconds and hide the outbound-call lifecycle.
+logging.getLogger("pymongo").setLevel(logging.WARNING)
 
 
 class VHealthAgent(Agent):
@@ -76,15 +101,40 @@ class VHealthAgent(Agent):
         memory: CallerMemorySession | None = None,
         facility_finder: HealthFacilityFinder | None = None,
         publish_facilities: Callable[[dict[str, object]], Awaitable[None]] | None = None,
+        outbound_context: OutboundCallContext | None = None,
+        on_outbound_stop: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
-        super().__init__(instructions=SYSTEM_PROMPT)
+        instructions = SYSTEM_PROMPT
+        if outbound_context is not None:
+            instructions += (
+                "\n\nOUTBOUND CALL CONTEXT\n"
+                f"- Purpose: {outbound_context.purpose}.\n"
+                f"- Required response language: {outbound_context.language}.\n"
+                "- The deterministic identity, reason, and opt-out opening was already spoken. "
+                "Do not repeat it. Ask only whether the caller wants the brief reminder or follow-up.\n"
+                "- Never reveal a phone number, saved health condition, transcript, or private detail.\n"
+                "- For a medication reminder, only remind them to follow their existing clinician or "
+                "label instructions; never invent a medicine, dose, or schedule.\n"
+                "- For a vaccination reminder, suggest confirming the appointment and requirements "
+                "with the vaccination provider.\n"
+                "- For a triage follow-up, ask whether symptoms are better, unchanged, or worse and "
+                "apply the normal emergency warning-sign policy.\n"
+                "- If they say stop, opt out, wrong person, or wrong number, the application ends "
+                "the call. Do not continue the health conversation.\n"
+            )
+        super().__init__(instructions=instructions)
         self.memory = memory
         self.facility_finder = facility_finder
         self.publish_facilities = publish_facilities
+        self.outbound_context = outbound_context
+        self.on_outbound_stop = on_outbound_stop
         self._greeting_in_progress = False
         self._save_blocked_for_turn = False
 
     async def on_enter(self) -> None:
+        if self.outbound_context is not None:
+            # The entrypoint waits for AMD and speaks the deterministic opening.
+            return
         if self.memory is None:
             await self.session.say(GREETING, allow_interruptions=True)
             return
@@ -109,10 +159,23 @@ class VHealthAgent(Agent):
         finally:
             self._greeting_in_progress = False
 
-    async def on_user_turn_completed(
-        self, turn_ctx: ChatContext, new_message: ChatMessage
-    ) -> None:
+    async def on_user_turn_completed(self, turn_ctx: ChatContext, new_message: ChatMessage) -> None:
         text = new_message.text_content or ""
+        if self.outbound_context is not None and (
+            is_opt_out_request(text) or is_wrong_person(text)
+        ):
+            reason = "opt-out" if is_opt_out_request(text) else "wrong-person"
+            if self.on_outbound_stop is not None:
+                await self.on_outbound_stop(reason)
+            confirmation = (
+                opt_out_confirmation(self.outbound_context.language)
+                if reason == "opt-out"
+                else wrong_person_confirmation(self.outbound_context.language)
+            )
+            await self.session.say(confirmation, allow_interruptions=False)
+            self.session.shutdown(drain=True)
+            new_message.content = model_facing_turn_content(text)
+            return
         directive = turn_policy_directive(text)
         self._save_blocked_for_turn = False
         consent_turn_consumed = False
@@ -138,18 +201,14 @@ class VHealthAgent(Agent):
                     "save_caller_memory with operation='commit' now before saying it was saved."
                 )
             elif decision == "negative":
-                await self.memory.publish_status(
-                    "recognized" if self.memory.current else "new"
-                )
+                await self.memory.publish_status("recognized" if self.memory.current else "new")
                 directive += (
                     " MEMORY CONSENT: Permission was denied. The staged proposal is cleared. "
                     "Confirm briefly that nothing changed and do not call the save tool."
                 )
             elif decision == "unclear":
                 if self.memory.pending is None:
-                    await self.memory.publish_status(
-                        "recognized" if self.memory.current else "new"
-                    )
+                    await self.memory.publish_status("recognized" if self.memory.current else "new")
                     directive += (
                         " MEMORY CONSENT: Permission remained unclear after one clarification, "
                         "so the proposal was cleared without saving. Confirm this briefly."
@@ -229,9 +288,7 @@ class VHealthAgent(Agent):
         language_preference: Literal["english", "hindi", "hinglish"] | None = None,
         age_band: Literal["child", "teen", "adult", "older-adult", "unknown"] | None = None,
         ongoing_conditions: list[str] | None = None,
-        previous_triage_outcome: Literal[
-            "self-care", "clinic-soon", "urgent", "unknown"
-        ]
+        previous_triage_outcome: Literal["self-care", "clinic-soon", "urgent", "unknown"]
         | None = None,
     ) -> str:
         """Stage bounded facts for consent, or commit after explicit consent.
@@ -253,9 +310,7 @@ class VHealthAgent(Agent):
         try:
             if operation == "commit":
                 saved = await self.memory.commit()
-                return json.dumps(
-                    {"status": "saved", "name": saved.name}, ensure_ascii=False
-                )
+                return json.dumps({"status": "saved", "name": saved.name}, ensure_ascii=False)
 
             current = self.memory.current
             if current is None and (name is None or language_preference is None):
@@ -427,6 +482,7 @@ class VHealthAgent(Agent):
             ensure_ascii=False,
         )
 
+
 server = AgentServer()
 facility_finder = HealthFacilityFinder.from_environment()
 
@@ -441,6 +497,11 @@ def prewarm(proc: JobProcess) -> None:
             "caller memory store unavailable during worker startup; "
             "restart after fixing its configuration"
         )
+    try:
+        proc.userdata["outbound_suppression_store"] = MongoSuppressionStore.from_environment()
+    except OutboundCallError:
+        proc.userdata["outbound_suppression_store"] = None
+        logger.warning("outbound suppression store unavailable; outbound calls will be blocked")
 
 
 server.setup_fnc = prewarm
@@ -468,21 +529,34 @@ async def entrypoint(ctx: JobContext) -> None:
                 }
             )
 
-    memory_session: CallerMemorySession | None = None
+    signing_secret = os.environ.get("LIVEKIT_API_SECRET", "")
     try:
-        subject_id = verified_subject_id(
-            ctx.job.metadata or "{}", os.environ["LIVEKIT_API_SECRET"]
-        )
-        store = ctx.proc.userdata.get("memory_store")
-        if store is None:
-            raise MemoryUnavailableError("Caller memory store is unavailable.")
-        memory_session = CallerMemorySession(
-            subject_id=subject_id,
-            store=store,
-            publish_status=publish_memory_status,
-        )
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError, MemoryUnavailableError):
-        logger.warning("caller memory unavailable; continuing without persistent memory")
+        outbound_context = parse_outbound_metadata(ctx.job.metadata or "{}", signing_secret)
+    except OutboundCallError as cause:
+        logger.error("invalid outbound dispatch blocked", extra={"error": str(cause)})
+        ctx.shutdown("invalid outbound dispatch")
+        return
+
+    memory_session: CallerMemorySession | None = None
+    if outbound_context is None:
+        try:
+            subject_id = verified_subject_id(ctx.job.metadata or "{}", signing_secret)
+            store = ctx.proc.userdata.get("memory_store")
+            if store is None:
+                raise MemoryUnavailableError("Caller memory store is unavailable.")
+            memory_session = CallerMemorySession(
+                subject_id=subject_id,
+                store=store,
+                publish_status=publish_memory_status,
+            )
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            json.JSONDecodeError,
+            MemoryUnavailableError,
+        ):
+            logger.warning("caller memory unavailable; continuing without persistent memory")
 
     session = AgentSession(
         # LiveKit Inference uses the linked Cloud project, so Deepgram and
@@ -494,9 +568,7 @@ async def entrypoint(ctx: JobContext) -> None:
             style=MURF_STYLE,
             model=MURF_MODEL,
             sample_rate=MURF_SAMPLE_RATE,
-            tokenizer=tokenize.basic.SentenceTokenizer(
-                min_sentence_len=MURF_MIN_SENTENCE_LEN
-            ),
+            tokenizer=tokenize.basic.SentenceTokenizer(min_sentence_len=MURF_MIN_SENTENCE_LEN),
             text_pacing=MURF_TEXT_PACING,
         ),
         vad=ctx.proc.userdata["vad"],
@@ -526,12 +598,13 @@ async def entrypoint(ctx: JobContext) -> None:
     def on_provider_error(event: ErrorEvent) -> None:
         nonlocal provider_error_stage
         if getattr(event.error, "recoverable", False):
-            logger.warning("recoverable voice provider error; LiveKit will retry", extra={"error": repr(event.error)})
+            logger.warning(
+                "recoverable voice provider error; LiveKit will retry",
+                extra={"error": repr(event.error)},
+            )
             return
         error_type = getattr(event.error, "type", "provider_error")
-        stage = {"stt_error": "stt", "llm_error": "ai", "tts_error": "tts"}.get(
-            error_type, "ai"
-        )
+        stage = {"stt_error": "stt", "llm_error": "ai", "tts_error": "tts"}.get(error_type, "ai")
         provider_error_stage = stage
         detail = f"{stage.upper()} provider failed. Check the agent logs and retry."
         logger.error("voice provider error", extra={"stage": stage, "error": repr(event.error)})
@@ -547,20 +620,210 @@ async def entrypoint(ctx: JobContext) -> None:
     @session.on("agent_state_changed")
     def on_generation_recovered(event) -> None:
         nonlocal provider_error_stage
-        recovered = (provider_error_stage == "ai" and event.new_state in {"speaking", "listening"}) or (
-            provider_error_stage == "tts" and event.new_state == "speaking"
-        )
+        recovered = (
+            provider_error_stage == "ai" and event.new_state in {"speaking", "listening"}
+        ) or (provider_error_stage == "tts" and event.new_state == "speaking")
         if recovered:
             provider_error_stage = None
             asyncio.create_task(clear_provider_error())
 
-    await session.start(
-        agent=VHealthAgent(memory_session, facility_finder, publish_facilities),
-        room=ctx.room,
-        room_options=room_io.RoomOptions(
-            audio_input=room_io.AudioInputOptions(),
-        ),
+    suppression_store: SuppressionStore | None = ctx.proc.userdata.get("outbound_suppression_store")
+
+    async def stop_outbound(reason: str) -> None:
+        if outbound_context is None or suppression_store is None:
+            return
+        try:
+            await suppression_store.suppress(outbound_context.destination, reason)
+            logger.info(
+                "outbound number suppressed",
+                extra={"call_id": outbound_context.call_id, "reason": reason},
+            )
+        except OutboundCallError:
+            # The store retains an in-process suppression and closes the entire
+            # outbound gate after a persistence failure. End this call normally.
+            logger.exception(
+                "outbound suppression persistence failed; calling is fail-closed",
+                extra={"call_id": outbound_context.call_id},
+            )
+
+    agent = VHealthAgent(
+        memory_session,
+        facility_finder,
+        publish_facilities,
+        outbound_context,
+        stop_outbound,
     )
+    if outbound_context is None:
+        await session.start(
+            agent=agent,
+            room=ctx.room,
+            room_options=room_io.RoomOptions(
+                audio_input=room_io.AudioInputOptions(),
+            ),
+        )
+    else:
+        if suppression_store is None:
+            logger.error(
+                "outbound call blocked because suppression storage is unavailable",
+                extra={"call_id": outbound_context.call_id},
+            )
+            ctx.shutdown("suppression storage unavailable")
+            return
+        try:
+            is_suppressed = await suppression_store.is_suppressed(outbound_context.destination)
+        except OutboundCallError:
+            logger.exception(
+                "outbound call blocked because suppression could not be checked",
+                extra={"call_id": outbound_context.call_id},
+            )
+            ctx.shutdown("suppression check unavailable")
+            return
+        if is_suppressed:
+            logger.info(
+                "suppressed outbound call blocked",
+                extra={"call_id": outbound_context.call_id},
+            )
+            ctx.shutdown("outbound destination is suppressed")
+            return
+        try:
+            dial_plan = build_outbound_dial_plan(outbound_context)
+        except OutboundCallError as cause:
+            logger.error(
+                "outbound call blocked because dialing is not configured",
+                extra={"call_id": outbound_context.call_id, "error": str(cause)},
+            )
+            ctx.shutdown("outbound dialing unavailable")
+            return
+
+        call_started_at = time.monotonic()
+        session_started = False
+
+        @ctx.room.on("participant_disconnected")
+        def on_outbound_participant_disconnected(participant) -> None:
+            if participant.identity != outbound_context.participant_identity:
+                return
+            elapsed = time.monotonic() - call_started_at
+            outcome = classify_disconnect_outcome(elapsed)
+            _log_call_outcome(outbound_context.call_id, outcome)
+            ctx.shutdown(f"outbound call {outcome.name}")
+
+        try:
+            request = api.CreateSIPParticipantRequest(
+                room_name=ctx.room.name,
+                sip_trunk_id=dial_plan.trunk_id or "",
+                sip_call_to=dial_plan.sip_call_to,
+                participant_identity=outbound_context.participant_identity,
+                participant_name="V Health Follow-up",
+                participant_metadata=json.dumps({"call_id": outbound_context.call_id}),
+                hide_phone_number=True,
+                wait_until_answered=True,
+            )
+            logger.info(
+                "outbound SIP dial started: call_id=%s destination_kind=%s dial_mode=%s",
+                outbound_context.call_id,
+                outbound_context.destination_kind,
+                "stored-trunk",
+                extra={
+                    "call_id": outbound_context.call_id,
+                    "destination_kind": outbound_context.destination_kind,
+                    "dial_mode": "stored-trunk",
+                },
+            )
+            await ctx.api.sip.create_sip_participant(request)
+            logger.info(
+                "outbound SIP participant answered: call_id=%s",
+                outbound_context.call_id,
+                extra={"call_id": outbound_context.call_id},
+            )
+            await ctx.wait_for_participant(identity=outbound_context.participant_identity)
+            # LiveKit requires the outbound participant to be present before
+            # RoomIO targets it. Starting earlier crashes the job while the
+            # SIP INVITE is still being established.
+            await session.start(
+                agent=agent,
+                room=ctx.room,
+                room_options=room_io.RoomOptions(
+                    audio_input=room_io.AudioInputOptions(),
+                    participant_identity=outbound_context.participant_identity,
+                ),
+            )
+            session_started = True
+            async with AMD(
+                session,
+                participant_identity=outbound_context.participant_identity,
+                wait_until_finished=False,
+                ivr_detection=False,
+            ) as detector:
+                amd_result = await detector.execute()
+            category = str(getattr(amd_result.category, "value", amd_result.category))
+            outcome = classify_amd_outcome(category)
+            _log_call_outcome(outbound_context.call_id, outcome)
+            if outcome.name == "voicemail":
+                await session.say(
+                    voicemail_script(outbound_context),
+                    allow_interruptions=False,
+                )
+                session.shutdown(drain=True)
+                return
+            if outcome.name == "mailbox-unavailable":
+                session.shutdown(drain=False)
+                return
+            if outcome.name != "answered":
+                session.shutdown(drain=False)
+                return
+            await session.say(
+                opening_script(outbound_context),
+                allow_interruptions=False,
+            )
+        except api.SipCallError as cause:
+            sip_status_code = getattr(cause, "sip_status_code", None)
+            sip_status = str(getattr(cause, "sip_status", ""))[:160]
+            outcome = classify_sip_outcome(
+                sip_status_code,
+                sip_status,
+            )
+            logger.error(
+                "outbound SIP dial failed: call_id=%s sip_status_code=%s sip_status=%s",
+                outbound_context.call_id,
+                sip_status_code,
+                sip_status,
+                extra={
+                    "call_id": outbound_context.call_id,
+                    "sip_status_code": sip_status_code,
+                    "sip_status": sip_status,
+                },
+            )
+            _log_call_outcome(outbound_context.call_id, outcome)
+            if session_started:
+                session.shutdown(drain=False)
+            ctx.shutdown(f"outbound call {outcome.name}")
+            return
+        except api.ServerError as cause:
+            logger.error(
+                "outbound SIP request rejected: call_id=%s code=%s http_status=%s message=%s",
+                outbound_context.call_id,
+                cause.code,
+                cause.status,
+                _safe_server_error_message(cause.message),
+                extra={"call_id": outbound_context.call_id},
+            )
+            if session_started:
+                session.shutdown(drain=False)
+            ctx.shutdown("outbound SIP request rejected")
+            return
+        except Exception as cause:  # noqa: BLE001 - SDK errors vary by transport
+            # Do not log the exception representation or request: provider
+            # exceptions may retain the inline SIP credentials.
+            logger.error(
+                "outbound SIP setup failed: call_id=%s error_type=%s",
+                outbound_context.call_id,
+                type(cause).__name__,
+                extra={"call_id": outbound_context.call_id},
+            )
+            if session_started:
+                session.shutdown(drain=False)
+            ctx.shutdown("outbound call setup failed")
+            return
     published_attributes = {
         "v.pipeline.config.version": VOICE_CONFIG_VERSION,
         "v.pipeline.stt.language": STT_LANGUAGE,
@@ -574,6 +837,32 @@ async def entrypoint(ctx: JobContext) -> None:
         "multilingual voice pipeline ready: microphone -> Nova-3 multi -> "
         "Gemma -> Murf Falcon 2 Anisha (automatic locale)"
     )
+
+
+def _log_call_outcome(call_id: str, outcome: CallOutcome) -> None:
+    logger.info(
+        "outbound call outcome",
+        extra={
+            "call_id": call_id,
+            "outcome": outcome.name,
+            "retry_allowed": outcome.retry_allowed,
+            "retry_after_seconds": outcome.retry_after_seconds,
+            "max_attempts": outcome.max_attempts,
+        },
+    )
+
+
+def _safe_server_error_message(message: str) -> str:
+    """Keep validation details while removing destinations and account identifiers."""
+
+    safe = re.sub(r"(?i)sip:[^\s,)}]+", "sip:[redacted]", str(message))
+    safe = re.sub(r"(?<!\w)\+[1-9]\d{7,14}", "[redacted-number]", safe)
+    for secret_name in ("LINPHONE_SIP_USERNAME", "LINPHONE_SIP_PASSWORD"):
+        secret = os.getenv(secret_name, "")
+        if secret:
+            safe = safe.replace(secret, "[redacted]")
+    safe = " ".join(safe.split())
+    return safe[:240]
 
 
 if __name__ == "__main__":
