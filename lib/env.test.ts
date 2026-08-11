@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { getLiveKitEnv } from "@/lib/env";
+import { getLiveKitEnv, getOutboundEnv } from "@/lib/env";
 
 const original = { ...process.env };
 
@@ -27,5 +27,16 @@ describe("getLiveKitEnv", () => {
     process.env.LIVEKIT_API_KEY = "your_livekit_api_key";
     process.env.LIVEKIT_API_SECRET = "your_livekit_api_secret";
     expect(getLiveKitEnv().success).toBe(false);
+  });
+
+  it("requires a strong operator token for outbound dispatch authorization", () => {
+    process.env.LIVEKIT_URL = "wss://example.livekit.cloud";
+    process.env.LIVEKIT_API_KEY = "APIexample";
+    process.env.LIVEKIT_API_SECRET = "a-secure-livekit-secret";
+    process.env.OUTBOUND_OPERATOR_TOKEN = "a-long-local-operator-code";
+    expect(getOutboundEnv().success).toBe(true);
+
+    process.env.OUTBOUND_OPERATOR_TOKEN = "short";
+    expect(getOutboundEnv().success).toBe(false);
   });
 });
