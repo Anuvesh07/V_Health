@@ -17,3 +17,12 @@
   around a supplied Indian city, district, or locality. It is navigation help, not verified availability.
 - **Facility Listing** — a name, type, mapped address, distance, coordinates, and source edit timestamp
   returned by Nearby Care Lookup. V must never infer missing hours, services, capacity, or suitability.
+- **Outreach Authorization** — a short-lived, signed instruction confirming that a person requested one call
+  to a verified E.164 number or allowlisted Linphone SIP address for a specific reminder or follow-up purpose.
+  It is not blanket marketing consent.
+- **Outbound Follow-up** — a medication reminder, vaccination reminder, or post-triage check-in initiated by
+  the operator console and connected through a stored LiveKit SIP trunk.
+- **Call Outcome** — one of `answered`, `busy`, `no-answer`, `voicemail`, `mailbox-unavailable`,
+  `immediate-hangup`, `blocked`, or `failed`. Each outcome has an explicit retry decision.
+- **Suppression** — a permanent opt-out or wrong-person record keyed by a one-way HMAC of the canonical call
+  destination. Raw phone numbers and SIP addresses are never stored there, and an unavailable check blocks calling.

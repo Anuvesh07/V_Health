@@ -1,6 +1,30 @@
-# Day 5 — Live Health-Facility Tools
+# Day 6 — Consent-Gated Outbound Health Calls
 
-This project contains the Day 5 voice-care experience for Murf AI's Voice for Bharat Challenge 2026. It keeps V's consent-first caller memory and adds a real function call for nearby health-facility listings.
+This project contains the Day 6 voice-care experience for Murf AI's Voice for Bharat Challenge 2026. It keeps V's consent-first memory and live nearby-care tool, and adds permission-gated outbound medication reminders, vaccination reminders, and triage follow-ups.
+
+## Outbound Calling
+
+The protected operator console at `/outbound` accepts one controlled E.164 phone number or allowlisted
+`sip.linphone.org` address, a requested purpose, an opening language, explicit authorization confirmation,
+and a server-only operator access code.
+It creates a short-lived LiveKit room and signed agent dispatch. The Python worker verifies that signature,
+checks permanent suppression in MongoDB, creates a SIP participant through a stored LiveKit outbound trunk,
+and then connects the phone call to the Murf Falcon voice agent.
+
+The first two spoken sentences always identify V and V Health, explain the requested reason, and say how to
+stop future calls. Hindi is written in Devanagari; Hinglish keeps Hindi in Devanagari and English in Latin
+script. Voicemail receives a privacy-safe message without the specific health purpose. IVR systems are not
+navigated. A spoken opt-out or wrong-number report ends the call and permanently suppresses a keyed hash of
+the destination; raw phone numbers and SIP addresses are not stored in the suppression collection.
+
+No-answer and busy outcomes have bounded retry policies (one retry at most), while voicemail and an immediate
+hang-up are not retried. Day 6 implements and logs those outcome decisions but intentionally does not run a
+background retry scheduler. A human operator must submit any later authorized attempt.
+
+**Telephony status: live when configured, not simulated.** Phone calls use a stored LiveKit outbound SIP trunk
+backed by a provider such as Twilio. PC-only demos can use authenticated direct SIP to a Linphone account. No
+call is placed if the operator token, signed authorization, required credentials, or MongoDB suppression check
+is unavailable.
 
 ## Live Nearby-Care Tool
 
@@ -171,11 +195,15 @@ Configure these values:
 | `LIVEKIT_API_KEY` | Both files | LiveKit project authentication |
 | `LIVEKIT_API_SECRET` | Both files | LiveKit token signing and worker authentication |
 | `LIVEKIT_AGENT_NAME` | Root file | Agent dispatch name; defaults to `v-health` |
+| `LIVEKIT_SIP_OUTBOUND_TRUNK_ID` | Agent file | Stored LiveKit outbound trunk ID (`ST_…`) used for phone and Linphone calls |
+| `OUTBOUND_OPERATOR_TOKEN` | Root file | At least 16 random characters required by the protected operator API |
 | `MURF_API_KEY` | Agent file | Murf Falcon 2 authentication |
 | `MEMORY_ENCRYPTION_KEY` | Agent file | URL-safe Fernet key used for profile encryption and HMAC subject keys |
 | `MONGODB_URI` | Agent file | MongoDB connection string; when set, MongoDB becomes the caller-memory store |
 | `MONGODB_DATABASE` | Agent file | MongoDB database; defaults to `v_health` |
 | `MONGODB_MEMORY_COLLECTION` | Agent file | MongoDB collection; defaults to `caller_memory` |
+| `MONGODB_OUTBOUND_SUPPRESSION_COLLECTION` | Agent file | Permanent opt-out collection; defaults to `outbound_suppression` |
+| `OUTBOUND_SUPPRESSION_KEY` | Agent file | Stable secret used to HMAC phone numbers before suppression storage; falls back to the LiveKit API secret |
 | `MEMORY_DB_PATH` | Agent file | Local encrypted SQLite fallback path when `MONGODB_URI` is blank |
 | `OSM_USER_AGENT` | Agent file | Identifies this low-volume app to OpenStreetMap; include a project/contact identifier for deployment |
 | `NOMINATIM_URL` | Agent file | Optional geocoder override for testing or a self-hosted service |
@@ -217,6 +245,11 @@ uv run python src/agent.py dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000) and select the microphone button. The browser requests microphone permission and starts the LiveKit conversation with one click.
+
+For an outbound test, finish the Twilio and stored-trunk setup in
+[`docs/DAY6_OUTBOUND.md`](docs/DAY6_OUTBOUND.md), start both processes, and open
+[http://localhost:3000/outbound](http://localhost:3000/outbound). Use only a phone number or SIP account you
+own or control.
 
 ## Day 3 Acceptance Coverage
 
