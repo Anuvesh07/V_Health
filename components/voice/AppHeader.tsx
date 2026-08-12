@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Ref } from "react";
-import { HeartPulse, Languages, LockKeyhole, Moon, PhoneOutgoing, Sun } from "lucide-react";
+import { HandHelping, HeartPulse, Languages, LockKeyhole, Moon, PhoneOutgoing, Sun } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { MemoryStatusControl } from "@/components/voice/MemoryStatusControl";
 import type { VoiceMemory } from "@/types/conversation";
@@ -64,6 +64,14 @@ export function AppHeader({
           disabled={forgetPending}
           triggerRef={forgetTriggerRef}
         />
+        <a
+          href="/human-help"
+          className="focus-ring inline-flex size-11 min-h-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+          aria-label="Open human-help dashboard"
+          title="Human-help dashboard"
+        >
+          <HandHelping className="size-4" aria-hidden="true" />
+        </a>
         <a
           href="/outbound"
           className="focus-ring inline-flex size-11 min-h-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
