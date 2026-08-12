@@ -1,9 +1,24 @@
 from policy import (
+    detect_human_help_reason,
     detect_language_mode,
     is_hindi_english_code_mixed,
     model_facing_turn_content,
     turn_policy_directive,
 )
+
+
+def test_human_help_detects_only_the_two_bounded_reasons() -> None:
+    assert detect_human_help_reason("I cannot breathe") == "red-flag-symptom"
+    assert detect_human_help_reason("Tell me what disease I have") == "diagnosis-request"
+    assert detect_human_help_reason("I have had a mild cold since yesterday") is None
+    assert detect_human_help_reason("Do I have to see a doctor?") is None
+
+
+def test_red_flag_has_priority_when_both_reasons_are_present() -> None:
+    assert (
+        detect_human_help_reason("Diagnose this crushing chest pain; I cannot breathe")
+        == "red-flag-symptom"
+    )
 
 
 def test_detects_hindi_english_code_mix() -> None:

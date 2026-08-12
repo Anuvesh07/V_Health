@@ -1,12 +1,10 @@
 import ast
 from pathlib import Path
 
-SOURCE = (Path(__file__).resolve().parents[1] / "src" / "agent.py").read_text(
-    encoding="utf-8"
-)
+SOURCE = (Path(__file__).resolve().parents[1] / "src" / "agent.py").read_text(encoding="utf-8")
 
 
-def test_agent_registers_three_memory_tools_and_one_live_data_tool():
+def test_agent_registers_memory_live_data_and_human_help_tools():
     tree = ast.parse(SOURCE)
     decorated = []
     for node in ast.walk(tree):
@@ -18,11 +16,37 @@ def test_agent_registers_three_memory_tools_and_one_live_data_tool():
         ):
             decorated.append(node.name)
     assert sorted(decorated) == [
+        "create_escalation",
         "find_nearby_health_facilities",
         "forget_caller_memory",
         "lookup_caller_memory",
         "save_caller_memory",
     ]
+
+
+def test_human_help_tool_accepts_no_model_authored_summary_or_identity():
+    tree = ast.parse(SOURCE)
+    tool = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "create_escalation"
+    )
+    assert [argument.arg for argument in tool.args.args] == ["self"]
+
+
+def test_affirmative_human_help_consent_invokes_the_tool_deterministically_once():
+    assert "result = await self.create_escalation()" in SOURCE
+    assert "Do not call the tool again" in SOURCE
+
+
+def test_human_help_store_is_retried_after_a_transient_prewarm_failure():
+    assert 'help_store = ctx.proc.userdata.get("human_help_store")' in SOURCE
+    retry_branch = SOURCE.split(
+        'help_store = ctx.proc.userdata.get("human_help_store")', 1
+    )[1].split("human_help_session = HumanHelpSession", 1)[0]
+    assert "if help_store is None:" in retry_branch
+    assert "MongoHumanHelpStore.from_environment()" in retry_branch
+    assert 'ctx.proc.userdata["human_help_store"] = help_store' in retry_branch
 
 
 def test_lookup_is_forced_before_the_first_memory_capable_greeting():

@@ -617,9 +617,8 @@ class MongoMemoryStore:
                 connectTimeoutMS=3_000,
                 tz_aware=True,
             )
-            self._client.admin.command("ping")
             self._collection = self._client[database_name][collection_name]
-            self._collection.create_index("expires_at", expireAfterSeconds=0)
+            self._indexes_ready = False
         except MemoryErrorBase:
             raise
         except Exception as cause:
@@ -640,6 +639,7 @@ class MongoMemoryStore:
         subject_key = self._codec.subject_key(subject_id)
         now = self._clock()
         try:
+            self._ensure_indexes()
             document = self._collection.find_one({"_id": subject_key})
             if document is None or document.get("kind") != "memory":
                 return None
@@ -691,6 +691,7 @@ class MongoMemoryStore:
         subject_key = self._codec.subject_key(subject_id)
         proposal = _validated_proposal(proposal)
         try:
+            self._ensure_indexes()
             current = self._collection.find_one({"_id": subject_key})
             revision = int(current.get("revision", 0)) if current is not None else 0
             return replace(proposal, store_revision=revision)
@@ -706,6 +707,7 @@ class MongoMemoryStore:
         proposal = _validated_proposal(proposal)
         now = self._clock()
         try:
+            self._ensure_indexes()
             current = self._collection.find_one({"_id": subject_key})
             current_revision = int(current.get("revision", 0)) if current is not None else 0
             if (
@@ -760,6 +762,7 @@ class MongoMemoryStore:
     def _forget_sync(self, subject_id: str) -> bool:
         subject_key = self._codec.subject_key(subject_id)
         try:
+            self._ensure_indexes()
             existed = False
             for _attempt in range(3):
                 now = self._clock()
@@ -805,6 +808,12 @@ class MongoMemoryStore:
             raise MemoryUnavailableError(
                 "MongoDB caller memory is temporarily unavailable."
             ) from cause
+
+    def _ensure_indexes(self) -> None:
+        if self._indexes_ready:
+            return
+        self._collection.create_index("expires_at", expireAfterSeconds=0)
+        self._indexes_ready = True
 
     async def lookup(self, subject_id: str) -> CallerMemory | None:
         return await asyncio.to_thread(self._lookup_sync, subject_id)

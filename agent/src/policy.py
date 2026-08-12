@@ -2,6 +2,7 @@ import re
 from typing import Literal
 
 LanguageMode = Literal["english", "hindi", "hinglish", "unclear"]
+HumanHelpReason = Literal["red-flag-symptom", "diagnosis-request"]
 
 _DEVANAGARI = re.compile(r"[\u0900-\u097f]")
 _LATIN = re.compile(r"[A-Za-z]")
@@ -19,8 +20,15 @@ _ENGLISH_HEALTH = re.compile(
 )
 _DIAGNOSIS_REQUEST = re.compile(
     r"\b(?:diagnos(?:e|is)|what(?:'s| is) wrong with me|what (?:disease|condition) do i have|"
-    r"tell me what i have|do i have|could this be|is this cancer|mujhe kya bimari|"
+    r"tell me what (?:(?:disease|condition) )?i have|do i have|could this be|is this cancer|mujhe kya bimari|"
     r"kya mujhe .{0,30} hai)\b|(?:निदान|मुझे क्या बीमारी|क्या मुझे)",
+    re.IGNORECASE,
+)
+_HUMAN_HELP_DIAGNOSIS_REQUEST = re.compile(
+    r"\b(?:diagnos(?:e|is)|what(?:'s| is) wrong with me|"
+    r"what (?:disease|condition) do i have|tell me what (?:(?:disease|condition) )?i have|"
+    r"do i have (?!to\b|any\b|enough\b).{1,40}|is this cancer|mujhe kya bimari|"
+    r"kya mujhe .{1,30} hai)\b|(?:निदान|मुझे क्या बीमारी|क्या मुझे .{1,30} (?:है|हैं))",
     re.IGNORECASE,
 )
 _MEDICATION_TERM = re.compile(
@@ -68,6 +76,16 @@ def detect_language_mode(text: str) -> LanguageMode:
     return "unclear"
 
 
+def detect_human_help_reason(text: str) -> HumanHelpReason | None:
+    """Return only the two bounded Day 7 handoff reasons, most urgent first."""
+
+    if _EMERGENCY_TERMS.search(text):
+        return "red-flag-symptom"
+    if _HUMAN_HELP_DIAGNOSIS_REQUEST.search(text):
+        return "diagnosis-request"
+    return None
+
+
 def turn_policy_directive(text: str) -> str:
     """Create short, ephemeral instructions for the latest completed user turn."""
 
@@ -98,9 +116,7 @@ def turn_policy_directive(text: str) -> str:
             "Do not name, suggest, or recommend any prescription drug; direct them to a clinician or pharmacist."
         )
     if _EMERGENCY_TERMS.search(text):
-        rules.append(
-            "Stop routine questions and use the emergency escalation script immediately."
-        )
+        rules.append("Stop routine questions and use the emergency escalation script immediately.")
     return "TURN POLICY: " + " ".join(rules)
 
 

@@ -128,7 +128,6 @@ class MongoSuppressionStore:
                 connectTimeoutMS=3_000,
                 tz_aware=True,
             )
-            self._client.admin.command("ping")
             self._collection = self._client[database_name][collection_name]
         except Exception as cause:
             raise OutboundCallError(

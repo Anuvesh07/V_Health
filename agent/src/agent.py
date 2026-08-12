@@ -35,6 +35,20 @@ from facility_lookup import (
     HealthFacilityFinder,
     publish_facility_result,
 )
+from human_help import (
+    HumanHelpSession,
+    HumanHelpUnavailableError,
+    MongoHumanHelpStore,
+)
+from human_help import (
+    consent_disclosure as human_help_disclosure,
+)
+from human_help import (
+    receipt_message as human_help_receipt_message,
+)
+from human_help import (
+    unavailable_message as human_help_unavailable_message,
+)
 from memory import (
     MemoryConflictError,
     MemoryProposal,
@@ -67,6 +81,8 @@ from outbound_calls import (
     wrong_person_confirmation,
 )
 from policy import (
+    detect_human_help_reason,
+    detect_language_mode,
     is_hindi_english_code_mixed,
     model_facing_turn_content,
     turn_policy_directive,
@@ -99,6 +115,7 @@ class VHealthAgent(Agent):
     def __init__(
         self,
         memory: CallerMemorySession | None = None,
+        human_help: HumanHelpSession | None = None,
         facility_finder: HealthFacilityFinder | None = None,
         publish_facilities: Callable[[dict[str, object]], Awaitable[None]] | None = None,
         outbound_context: OutboundCallContext | None = None,
@@ -124,6 +141,7 @@ class VHealthAgent(Agent):
             )
         super().__init__(instructions=instructions)
         self.memory = memory
+        self.human_help = human_help
         self.facility_finder = facility_finder
         self.publish_facilities = publish_facilities
         self.outbound_context = outbound_context
@@ -178,13 +196,88 @@ class VHealthAgent(Agent):
             return
         directive = turn_policy_directive(text)
         self._save_blocked_for_turn = False
+        human_help_turn_consumed = False
         consent_turn_consumed = False
         forget_requested = (
             ("forget" in text.casefold() and "remember" in text.casefold())
             or ("भूल" in text and ("याद" in text or "मेमोरी" in text))
             or ("bhool" in text.casefold() and "yaad" in text.casefold())
         )
-        if self.memory is not None and forget_requested:
+        help_reason = detect_human_help_reason(text)
+        if help_reason is not None and self.human_help is None and not forget_requested:
+            human_help_turn_consumed = True
+            directive += (
+                " HUMAN HELP UNAVAILABLE: The request system is unavailable. Do not ask for "
+                "sharing permission, claim a request exists, or invent a reference. Give the "
+                "immediate safety action and direct the caller to appropriate local human care."
+            )
+        if self.human_help is not None and self.human_help.pending is not None and forget_requested:
+            await self.human_help.cancel_pending()
+        elif self.human_help is not None and self.human_help.pending is not None:
+            pending_reason = self.human_help.pending.proposal.reason
+            if help_reason == "red-flag-symptom" and pending_reason != help_reason:
+                await self.human_help.cancel_pending()
+            else:
+                human_help_turn_consumed = True
+                decision = await self.human_help.record_consent_turn(text)
+                if decision == "affirmative":
+                    result = await self.create_escalation()
+                    directive += (
+                        " HUMAN HELP CONSENT: Permission was explicitly affirmative. Application "
+                        f"code already invoked create_escalation exactly once and received {result}. "
+                        "The deterministic result was already spoken. Do not call the tool again, "
+                        "repeat the receipt, or invent a different status or reference."
+                    )
+                elif decision == "negative":
+                    directive += (
+                        " HUMAN HELP CONSENT: Permission was denied and no request was created. "
+                        "Confirm that briefly. Continue to give the appropriate safety guidance."
+                    )
+                elif decision == "unclear":
+                    if self.human_help.pending is None:
+                        directive += (
+                            " HUMAN HELP CONSENT: Permission remained unclear after one clarification. "
+                            "The request was cancelled and nothing was shared. Confirm this briefly."
+                        )
+                    else:
+                        directive += (
+                            " HUMAN HELP CONSENT: Ask once more for only yes or no. Do not create "
+                            "a request or move to another topic first."
+                        )
+
+        if (
+            self.human_help is not None
+            and not human_help_turn_consumed
+            and help_reason is not None
+            and not forget_requested
+        ):
+            human_help_turn_consumed = True
+            self._save_blocked_for_turn = True
+            if self.memory is not None:
+                await self.memory.cancel_pending()
+            saved_name = self.memory.current.name if self.memory and self.memory.current else None
+            proposal = await self.human_help.stage(
+                help_reason,
+                detect_language_mode(text),
+                saved_name,
+            )
+            disclosure = human_help_disclosure(proposal)
+            speech = self.session.say(disclosure, allow_interruptions=True)
+            await speech
+            if not disclosure_was_heard(speech):
+                await self.human_help.cancel_pending()
+                directive += (
+                    " HUMAN HELP: The disclosure did not finish audibly, so permission is not "
+                    "armed and no request may be created. Give only the immediate safety action."
+                )
+            else:
+                await self.human_help.arm_pending()
+                directive += (
+                    " HUMAN HELP: The application already spoke the safety response, exact data "
+                    "disclosure, and permission question. Do not repeat or paraphrase them. Wait "
+                    "for the caller's next yes-or-no turn."
+                )
+        if self.memory is not None and forget_requested and not human_help_turn_consumed:
             self._save_blocked_for_turn = True
             await self.memory.cancel_pending()
             directive += (
@@ -192,7 +285,11 @@ class VHealthAgent(Agent):
                 "forget_caller_memory now and do not call save_caller_memory on this turn. "
                 "This privacy action does not end the conversation."
             )
-        elif self.memory is not None and self.memory.pending is not None:
+        elif (
+            self.memory is not None
+            and self.memory.pending is not None
+            and not human_help_turn_consumed
+        ):
             consent_turn_consumed = True
             decision = await self.memory.record_consent_turn(text)
             if decision == "affirmative":
@@ -223,6 +320,7 @@ class VHealthAgent(Agent):
             and self.memory.current is not None
             and self.memory.pending is None
             and not consent_turn_consumed
+            and not human_help_turn_consumed
         ):
             update_proposal = detect_profile_update(text, self.memory.current)
             if update_proposal is not None:
@@ -253,6 +351,60 @@ class VHealthAgent(Agent):
                 "code_mixed": is_hindi_english_code_mixed(text),
                 "text_length": len(text),
             },
+        )
+
+    @function_tool
+    async def create_escalation(self) -> str:
+        """Create the staged human-help request only after explicit caller permission.
+
+        Takes no model-authored summary or caller identifiers. The application supplies a
+        bounded reason, fixed safety summary, urgency, language, and in-app follow-up method.
+        Call only when the latest turn policy says permission is affirmative.
+        """
+
+        if self.human_help is None:
+            return json.dumps(
+                {
+                    "status": "unavailable",
+                    "instruction": (
+                        "No request was created. Say that human-help storage is unavailable and "
+                        "give the appropriate local-care fallback."
+                    ),
+                }
+            )
+        pending_proposal = (
+            self.human_help.pending.proposal if self.human_help.pending is not None else None
+        )
+        try:
+            receipt, proposal = await self.human_help.commit()
+        except PermissionError as cause:
+            return json.dumps({"status": "not-created", "reason": str(cause)})
+        except HumanHelpUnavailableError:
+            if pending_proposal is not None:
+                await self.session.say(
+                    human_help_unavailable_message(pending_proposal),
+                    allow_interruptions=False,
+                )
+            return json.dumps(
+                {
+                    "status": "unavailable",
+                    "instruction": (
+                        "No request was created. The native-script fallback was already spoken. "
+                        "Do not repeat it or invent a reference."
+                    ),
+                }
+            )
+        await self.session.say(
+            human_help_receipt_message(receipt, proposal),
+            allow_interruptions=False,
+        )
+        return json.dumps(
+            {
+                "status": receipt.status,
+                "reference_id": receipt.reference_id,
+                "created": receipt.created,
+                "instruction": "The receipt and honest next step were already spoken. Do not repeat them.",
+            }
         )
 
     @function_tool
@@ -498,6 +650,14 @@ def prewarm(proc: JobProcess) -> None:
             "restart after fixing its configuration"
         )
     try:
+        proc.userdata["human_help_store"] = MongoHumanHelpStore.from_environment()
+    except HumanHelpUnavailableError:
+        proc.userdata["human_help_store"] = None
+        logger.warning(
+            "human-help store unavailable during worker startup; "
+            "requests will fail closed until configuration is fixed"
+        )
+    try:
         proc.userdata["outbound_suppression_store"] = MongoSuppressionStore.from_environment()
     except OutboundCallError:
         proc.userdata["outbound_suppression_store"] = None
@@ -529,6 +689,15 @@ async def entrypoint(ctx: JobContext) -> None:
                 }
             )
 
+    async def publish_human_help(status: str, reference_id: str | None) -> None:
+        if ctx.room.isconnected():
+            await ctx.room.local_participant.set_attributes(
+                {
+                    "v.human_help.status": status,
+                    "v.human_help.reference_id": reference_id or "",
+                }
+            )
+
     signing_secret = os.environ.get("LIVEKIT_API_SECRET", "")
     try:
         outbound_context = parse_outbound_metadata(ctx.job.metadata or "{}", signing_secret)
@@ -538,6 +707,7 @@ async def entrypoint(ctx: JobContext) -> None:
         return
 
     memory_session: CallerMemorySession | None = None
+    human_help_session: HumanHelpSession | None = None
     if outbound_context is None:
         try:
             subject_id = verified_subject_id(ctx.job.metadata or "{}", signing_secret)
@@ -557,6 +727,28 @@ async def entrypoint(ctx: JobContext) -> None:
             MemoryUnavailableError,
         ):
             logger.warning("caller memory unavailable; continuing without persistent memory")
+        try:
+            subject_id = verified_subject_id(ctx.job.metadata or "{}", signing_secret)
+            help_store = ctx.proc.userdata.get("human_help_store")
+            if help_store is None:
+                # Prewarm is an optimization, not a permanent availability
+                # decision. Retry here so a transient Atlas/DNS failure during
+                # worker startup does not disable handoffs until restart.
+                help_store = MongoHumanHelpStore.from_environment()
+                ctx.proc.userdata["human_help_store"] = help_store
+            human_help_session = HumanHelpSession(
+                subject_id=subject_id,
+                store=help_store,
+                publish_status=publish_human_help,
+            )
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            json.JSONDecodeError,
+            HumanHelpUnavailableError,
+        ):
+            logger.warning("human-help requests unavailable; safety fallbacks remain active")
 
     session = AgentSession(
         # LiveKit Inference uses the linked Cloud project, so Deepgram and
@@ -647,11 +839,12 @@ async def entrypoint(ctx: JobContext) -> None:
             )
 
     agent = VHealthAgent(
-        memory_session,
-        facility_finder,
-        publish_facilities,
-        outbound_context,
-        stop_outbound,
+        memory=memory_session,
+        human_help=human_help_session,
+        facility_finder=facility_finder,
+        publish_facilities=publish_facilities,
+        outbound_context=outbound_context,
+        on_outbound_stop=stop_outbound,
     )
     if outbound_context is None:
         await session.start(
@@ -832,6 +1025,10 @@ async def entrypoint(ctx: JobContext) -> None:
     if memory_session is None:
         published_attributes["v.memory.status"] = "unavailable"
         published_attributes["v.memory.has_saved"] = "false"
+    published_attributes["v.human_help.status"] = (
+        "idle" if human_help_session is not None else "unavailable"
+    )
+    published_attributes["v.human_help.reference_id"] = ""
     await ctx.room.local_participant.set_attributes(published_attributes)
     logger.info(
         "multilingual voice pipeline ready: microphone -> Nova-3 multi -> "
