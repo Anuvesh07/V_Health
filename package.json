@@ -8,6 +8,7 @@
   "scripts": {
     "predev": "node scripts/clean-next.mjs",
     "dev": "next dev",
+    "agent:dev": "agent\\.venv\\Scripts\\python.exe agent\\src\\agent.py dev",
     "build": "next build",
     "start": "next start",
     "lint": "tsc --noEmit",
@@ -25,6 +26,7 @@
     "livekit-client": "^2.15.10",
     "livekit-server-sdk": "^2.13.3",
     "lucide-react": "^0.553.0",
+    "mongodb": "^6.20.0",
     "next": "15.5.21",
     "react": "19.1.1",
     "react-dom": "19.1.1",
