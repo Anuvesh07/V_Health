@@ -1,6 +1,16 @@
-# Day 6 — Consent-Gated Outbound Health Calls
+# Day 7 — Consent-Gated Human Help
 
-This project contains the Day 6 voice-care experience for Murf AI's Voice for Bharat Challenge 2026. It keeps V's consent-first memory and live nearby-care tool, and adds permission-gated outbound medication reminders, vaccination reminders, and triage follow-ups.
+This project contains the Day 7 voice-care experience for Murf AI's Voice for Bharat Challenge 2026. It keeps V's consent-first memory, live nearby-care tool, and outbound calls, then adds a privacy-bounded handoff to a real human-help dashboard.
+
+## Human Help
+
+V offers human help for exactly two Health Access situations: a red-flag symptom and a request for diagnosis. Emergency action always comes first. Application code then says exactly which fields it wants to share and asks for a clear yes or no. A denial, ambiguous reply, interrupted disclosure, unavailable database, or ordinary conversation creates no request.
+
+After explicit permission, `create_escalation` saves one bounded MongoDB record containing who needs help, a fixed problem category, what V already checked, urgency, language, and an in-app follow-up preference. It never stores the transcript, symptom narrative, phone number, password, OTP, PIN, account number, diagnosis, or model-written summary. Matching open requests reuse the same reference rather than creating duplicates.
+
+The protected operator dashboard at `/human-help` lists the latest 50 valid requests and supports Open, In progress, and Resolved status changes. It requires a server-validated operator code, sends `Cache-Control: no-store`, hides the internal deduplication key, and uses revisions to reject conflicting updates. V gives the caller a `VH-XXXXXXXX` reference and says honestly that a human can review the request but an immediate reply is not promised.
+
+**Request destination: real MongoDB, not simulated.** The voice worker and dashboard use the same `MONGODB_URI`, database, and `human_help_requests` collection. If MongoDB is missing or unavailable, the agent fails closed and never invents a reference. See [`docs/DAY7_HUMAN_HELP.md`](docs/DAY7_HUMAN_HELP.md) for configuration and demo scripts.
 
 ## Outbound Calling
 
@@ -197,11 +207,14 @@ Configure these values:
 | `LIVEKIT_AGENT_NAME` | Root file | Agent dispatch name; defaults to `v-health` |
 | `LIVEKIT_SIP_OUTBOUND_TRUNK_ID` | Agent file | Stored LiveKit outbound trunk ID (`ST_…`) used for phone and Linphone calls |
 | `OUTBOUND_OPERATOR_TOKEN` | Root file | At least 16 random characters required by the protected operator API |
+| `HUMAN_HELP_OPERATOR_TOKEN` | Root file | At least 32 random non-placeholder characters required by the human-help dashboard; falls back to `OUTBOUND_OPERATOR_TOKEN` only when that token meets the same rule |
 | `MURF_API_KEY` | Agent file | Murf Falcon 2 authentication |
 | `MEMORY_ENCRYPTION_KEY` | Agent file | URL-safe Fernet key used for profile encryption and HMAC subject keys |
 | `MONGODB_URI` | Agent file | MongoDB connection string; when set, MongoDB becomes the caller-memory store |
 | `MONGODB_DATABASE` | Agent file | MongoDB database; defaults to `v_health` |
 | `MONGODB_MEMORY_COLLECTION` | Agent file | MongoDB collection; defaults to `caller_memory` |
+| `MONGODB_HUMAN_HELP_COLLECTION` | Both files | Shared Day 7 request collection; defaults to `human_help_requests` |
+| `HUMAN_HELP_DEDUPE_KEY` | Agent file | Optional stable HMAC key for duplicate detection; falls back to `MEMORY_ENCRYPTION_KEY` |
 | `MONGODB_OUTBOUND_SUPPRESSION_COLLECTION` | Agent file | Permanent opt-out collection; defaults to `outbound_suppression` |
 | `OUTBOUND_SUPPRESSION_KEY` | Agent file | Stable secret used to HMAC phone numbers before suppression storage; falls back to the LiveKit API secret |
 | `MEMORY_DB_PATH` | Agent file | Local encrypted SQLite fallback path when `MONGODB_URI` is blank |
@@ -244,7 +257,19 @@ uv run python src/agent.py download-files
 uv run python src/agent.py dev
 ```
 
+On Windows, if `uv` is not available on `PATH` but `agent/.venv` already exists, start the worker from the project root with:
+
+```powershell
+npm.cmd run agent:dev
+```
+
 Open [http://localhost:3000](http://localhost:3000) and select the microphone button. The browser requests microphone permission and starts the LiveKit conversation with one click.
+
+For the Day 7 demo, also open [http://localhost:3000/human-help](http://localhost:3000/human-help), enter `HUMAN_HELP_OPERATOR_TOKEN`, and keep the dashboard visible beside the Care Room. The same MongoDB URI and collection must be configured in both root and agent environment files.
+
+### MongoDB Atlas troubleshooting
+
+If the dashboard reports that MongoDB rejected the secure connection, open Atlas and select **Security → Network Access → Add IP Address → Add My Current IP Address**. Confirm the cluster is running, wait for the access-list entry to become active, then restart both the web server and worker. Atlas only accepts connections from addresses in the project IP access list; prefer the single current `/32` address over `0.0.0.0/0`. The voice worker now registers with LiveKit without waiting for MongoDB, so a database outage disables memory and human-help but does not block the basic voice conversation.
 
 For an outbound test, finish the Twilio and stored-trunk setup in
 [`docs/DAY6_OUTBOUND.md`](docs/DAY6_OUTBOUND.md), start both processes, and open
