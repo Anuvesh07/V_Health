@@ -58,6 +58,7 @@ function makeSession(overrides: Partial<VoiceSession> = {}): VoiceSession {
     messages: [],
     guidance: null,
     isMuted: false,
+    isMicrophoneMuted: false,
     isConnected: false,
     error: null,
     interimTranscript: "",
@@ -106,10 +107,27 @@ describe("CareRoom states", () => {
     expect(screen.getByRole("button", { name: "Start Again" })).toBeVisible();
   });
 
-  it("labels Speaking and interruption controls without relying on animation", () => {
+  it("keeps a clearly labelled microphone mute control while V is speaking", () => {
     render(React.createElement(CareRoom, { session: makeSession({ state: "speaking", isConnected: true }) }));
     expect(screen.getByText("V Is Speaking")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Microphone active; speak to interrupt V" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Mute microphone" })).toBeVisible();
+  });
+
+  it("shows that V cannot hear the presenter while the microphone is muted", () => {
+    const toggleMicrophone = vi.fn(async () => undefined);
+    render(React.createElement(CareRoom, { session: makeSession({
+      state: "listening",
+      isConnected: true,
+      isMicrophoneMuted: true,
+      toggleMicrophone,
+    }) }));
+
+    expect(screen.getByText("Microphone muted. V cannot hear your demo narration.")).toBeVisible();
+    expect(screen.getByText("Mic Off — V Cannot Hear You")).toBeVisible();
+    const button = screen.getByRole("button", { name: "Unmute microphone" });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(button);
+    expect(toggleMicrophone).toHaveBeenCalledOnce();
   });
 
   it.each([

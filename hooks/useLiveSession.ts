@@ -194,6 +194,7 @@ export function useLiveSession(
     guidance: null,
     facilities,
     isMuted,
+    isMicrophoneMuted: !isMicrophoneEnabled,
     isConnected: room.state === "connected",
     error: error || externalError,
     diagnostics,
@@ -212,14 +213,7 @@ export function useLiveSession(
       try {
         setError(null);
         clearExternalError();
-        if (state === "speaking") {
-          // Audio is published continuously for natural barge-in. During an
-          // assistant turn, never turn an already-live microphone off.
-          if (!isMicrophoneEnabled) await localParticipant.setMicrophoneEnabled(true);
-          logPipeline("microphone", "active", "Speak now to interrupt the assistant");
-          return;
-        }
-        logPipeline("microphone", "checking", isMicrophoneEnabled ? "Stopping microphone" : "Requesting browser permission");
+        logPipeline("microphone", "checking", isMicrophoneEnabled ? "Muting microphone" : "Turning microphone on");
         await localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled);
       } catch (cause) {
         const detail = cause instanceof Error ? cause.message : "Browser denied microphone access.";

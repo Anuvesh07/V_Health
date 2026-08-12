@@ -87,6 +87,7 @@ export type VoiceSession = {
   guidance: HealthGuidance | null;
   facilities?: FacilityLookup | null;
   isMuted: boolean;
+  isMicrophoneMuted: boolean;
   isConnected: boolean;
   error: VoiceError | null;
   diagnostics: Record<PipelineStage, PipelineDiagnostic>;

@@ -58,6 +58,7 @@ export function VoiceExperience() {
     messages,
     guidance: null,
     isMuted: false,
+    isMicrophoneMuted: true,
     isConnected: false,
     error,
     interimTranscript: "",

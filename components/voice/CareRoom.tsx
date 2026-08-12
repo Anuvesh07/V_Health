@@ -191,14 +191,16 @@ export function CareRoom({ session }: CareRoomProps) {
             <VitalHalo state={session.state} />
             <AnimatePresence mode="wait">
               <motion.p
-                key={session.state}
+                key={`${session.state}-${session.isMicrophoneMuted ? "muted" : "live"}`}
                 initial={false}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -5 }}
                 className="mt-8 max-w-sm text-center text-xs leading-relaxed text-muted-foreground sm:mt-10 sm:text-sm lg:mt-12"
                 aria-live="polite"
               >
-                {instructions[session.state]}
+                {session.isMicrophoneMuted && session.isConnected
+                  ? "Microphone muted. V cannot hear your demo narration."
+                  : instructions[session.state]}
               </motion.p>
             </AnimatePresence>
           </div>
@@ -226,10 +228,11 @@ export function CareRoom({ session }: CareRoomProps) {
                     size="largeIcon"
                     onClick={() => void session.toggleMicrophone()}
                     disabled={isConnecting}
-                    aria-label={session.state === "listening" ? "Finish speaking" : session.state === "speaking" ? "Microphone active; speak to interrupt V" : "Start speaking"}
-                    className={session.state === "listening" ? "bg-warning text-accent-foreground hover:bg-warning/90" : "shadow-sm"}
+                    aria-label={session.isMicrophoneMuted ? "Unmute microphone" : "Mute microphone"}
+                    aria-pressed={session.isMicrophoneMuted}
+                    className={session.isMicrophoneMuted ? "bg-warning text-accent-foreground hover:bg-warning/90" : "shadow-sm"}
                   >
-                    {session.state === "listening" ? <MicOff className="size-6" aria-hidden="true" /> : <Mic className="size-6" aria-hidden="true" />}
+                    {session.isMicrophoneMuted ? <MicOff className="size-6" aria-hidden="true" /> : <Mic className="size-6" aria-hidden="true" />}
                   </Button>
                   <Button ref={endTriggerRef} variant="ghost" size="icon" onClick={() => setConfirmEnd(true)} aria-label="End conversation">
                     <PhoneOff aria-hidden="true" />
@@ -237,7 +240,7 @@ export function CareRoom({ session }: CareRoomProps) {
                 </div>
                 <div className="mt-2 flex min-h-5 items-center gap-2 text-xs text-muted-foreground">
                   <Keyboard className="hidden size-3.5 sm:block" aria-hidden="true" />
-                  <span>{session.state === "listening" ? "Finish Speaking" : session.state === "speaking" ? "Speak To Interrupt" : isConnecting ? "Reconnecting…" : "Tap To Speak"}</span>
+                  <span>{session.isMicrophoneMuted ? "Mic Off — V Cannot Hear You" : isConnecting ? "Reconnecting…" : "Mic On — Tap To Mute"}</span>
                   <span className="hidden sm:inline">· Space</span>
                 </div>
               </>

@@ -41,6 +41,7 @@ function makeSession(overrides: Partial<VoiceSession> = {}): VoiceSession {
     messages: [],
     guidance: null,
     isMuted: false,
+    isMicrophoneMuted: false,
     isConnected: true,
     error: null,
     interimTranscript: "",
