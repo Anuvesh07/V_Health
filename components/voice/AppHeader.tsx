@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Ref } from "react";
-import { HandHelping, HeartPulse, Languages, LockKeyhole, Moon, PhoneOutgoing, Sun } from "lucide-react";
+import { ChartNoAxesCombined, HandHelping, HeartPulse, Languages, LockKeyhole, Moon, PhoneOutgoing, Sun } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { MemoryStatusControl } from "@/components/voice/MemoryStatusControl";
 import type { VoiceMemory } from "@/types/conversation";
@@ -71,6 +71,14 @@ export function AppHeader({
           title="Human-help dashboard"
         >
           <HandHelping className="size-4" aria-hidden="true" />
+        </a>
+        <a
+          href="/analytics"
+          className="focus-ring inline-flex size-11 min-h-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+          aria-label="Open call analytics dashboard"
+          title="Call analytics dashboard"
+        >
+          <ChartNoAxesCombined className="size-4" aria-hidden="true" />
         </a>
         <a
           href="/outbound"
