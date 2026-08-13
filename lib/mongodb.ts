@@ -20,7 +20,10 @@ export function getMongoClient(uri: string): Promise<MongoClient> {
   return connection;
 }
 
-export function mongoConnectionMessage(cause: unknown): string {
+export function mongoConnectionMessage(
+  cause: unknown,
+  fallback = "Human-help requests are temporarily unavailable. Check MongoDB and retry.",
+): string {
   const error = cause instanceof Error ? cause : new Error("unknown");
   const message = error.message.toLowerCase();
   if (message.includes("tls") || message.includes("ssl")) {
@@ -35,5 +38,5 @@ export function mongoConnectionMessage(cause: unknown): string {
   if (message.includes("timed out") || message.includes("server selection")) {
     return "MongoDB could not be reached. In Atlas, confirm the cluster is running and Network Access includes your current IP, then retry.";
   }
-  return "Human-help requests are temporarily unavailable. Check MongoDB and retry.";
+  return fallback;
 }

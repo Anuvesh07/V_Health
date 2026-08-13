@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { getHumanHelpEnv, getLiveKitEnv, getOutboundEnv } from "@/lib/env";
+import { getCallAnalyticsEnv, getHumanHelpEnv, getLiveKitEnv, getOutboundEnv } from "@/lib/env";
 
 const original = { ...process.env };
 
@@ -60,5 +60,15 @@ describe("getLiveKitEnv", () => {
     process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/v_health";
     process.env.HUMAN_HELP_OPERATOR_TOKEN = "operator-token-123-operator-token-123";
     expect(getHumanHelpEnv().success).toBe(false);
+  });
+
+  it("configures public privacy-safe call analytics with MongoDB only", () => {
+    process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/v_health";
+    expect(getCallAnalyticsEnv().success).toBe(true);
+  });
+
+  it("rejects a missing analytics database", () => {
+    delete process.env.MONGODB_URI;
+    expect(getCallAnalyticsEnv().success).toBe(false);
   });
 });

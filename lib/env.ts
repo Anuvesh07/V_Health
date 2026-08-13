@@ -26,6 +26,17 @@ const humanHelpEnvSchema = z.object({
     ),
 });
 
+const callAnalyticsEnvSchema = z.object({
+  MONGODB_URI: z.string().min(1).refine(
+    (value) => value.startsWith("mongodb://") || value.startsWith("mongodb+srv://"),
+    "Must be a MongoDB connection string.",
+  ),
+  MONGODB_DATABASE: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).default("v_health"),
+  MONGODB_CALL_ANALYTICS_COLLECTION: z.string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .default("call_analytics"),
+});
+
 export function getLiveKitEnv() {
   return liveKitEnvSchema.safeParse({
     LIVEKIT_URL: process.env.LIVEKIT_URL,
@@ -53,5 +64,14 @@ export function getHumanHelpEnv() {
       process.env.MONGODB_HUMAN_HELP_COLLECTION ?? "human_help_requests",
     HUMAN_HELP_OPERATOR_TOKEN:
       process.env.HUMAN_HELP_OPERATOR_TOKEN ?? process.env.OUTBOUND_OPERATOR_TOKEN,
+  });
+}
+
+export function getCallAnalyticsEnv() {
+  return callAnalyticsEnvSchema.safeParse({
+    MONGODB_URI: process.env.MONGODB_URI,
+    MONGODB_DATABASE: process.env.MONGODB_DATABASE ?? "v_health",
+    MONGODB_CALL_ANALYTICS_COLLECTION:
+      process.env.MONGODB_CALL_ANALYTICS_COLLECTION ?? "call_analytics",
   });
 }
