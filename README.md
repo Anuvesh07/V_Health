@@ -1,6 +1,12 @@
-# Day 7 — Consent-Gated Human Help
+# Day 8 — Privacy-Safe Call Analytics
 
-This project contains the Day 7 voice-care experience for Murf AI's Voice for Bharat Challenge 2026. It keeps V's consent-first memory, live nearby-care tool, and outbound calls, then adds a privacy-bounded handoff to a real human-help dashboard.
+This project contains the Day 8 voice-care experience for Murf AI's Voice for Bharat Challenge 2026. It keeps V's consent-first memory, live nearby-care tool, outbound calls, and human handoffs, then adds real call-outcome analytics for browser and SIP conversations.
+
+## Call Analytics
+
+V defines a successful Health Access call as one where the caller receives a completed safety-bounded response, a live nearby-care lookup, or a consented human-help handoff. Every completed agent job writes one idempotent MongoDB outcome; a call that ends first is recorded as failed even when the software worked correctly.
+
+The dashboard at `/analytics` opens directly and shows real Total calls, Successful calls, Failed calls, and success rate. Its public API returns only privacy-safe aggregates and bounded operational outcomes. It also provides date, channel, and language filters, recent outcomes, and a ten-second live refresh. It never stores or displays caller names, phone or SIP destinations, symptoms, medical details, credentials, or transcripts. See [`docs/DAY8_ANALYTICS.md`](docs/DAY8_ANALYTICS.md) for the exact success rule, configuration, and demo scripts.
 
 ## Human Help
 
@@ -215,6 +221,8 @@ Configure these values:
 | `MONGODB_MEMORY_COLLECTION` | Agent file | MongoDB collection; defaults to `caller_memory` |
 | `MONGODB_HUMAN_HELP_COLLECTION` | Both files | Shared Day 7 request collection; defaults to `human_help_requests` |
 | `HUMAN_HELP_DEDUPE_KEY` | Agent file | Optional stable HMAC key for duplicate detection; falls back to `MEMORY_ENCRYPTION_KEY` |
+| `MONGODB_CALL_ANALYTICS_COLLECTION` | Both files | Shared Day 8 call-outcome collection; defaults to `call_analytics` |
+| `CALL_ANALYTICS_IDENTITY_KEY` | Agent file | Optional HMAC key for internal room/call IDs; falls back to existing server-side secrets |
 | `MONGODB_OUTBOUND_SUPPRESSION_COLLECTION` | Agent file | Permanent opt-out collection; defaults to `outbound_suppression` |
 | `OUTBOUND_SUPPRESSION_KEY` | Agent file | Stable secret used to HMAC phone numbers before suppression storage; falls back to the LiveKit API secret |
 | `MEMORY_DB_PATH` | Agent file | Local encrypted SQLite fallback path when `MONGODB_URI` is blank |
