@@ -1,10 +1,29 @@
 from policy import (
     detect_human_help_reason,
     detect_language_mode,
+    is_health_access_request,
     is_hindi_english_code_mixed,
+    is_outbound_purpose_response,
     model_facing_turn_content,
     turn_policy_directive,
 )
+
+
+def test_health_access_request_excludes_small_talk() -> None:
+    assert is_health_access_request("I have a mild headache")
+    assert is_health_access_request("Where is the nearest clinic?")
+    assert is_health_access_request("मुझे डॉक्टर चाहिए")
+    assert is_health_access_request("I cut my finger and it is bleeding")
+    assert is_health_access_request("I have a rash")
+    assert is_health_access_request("I feel unwell")
+    assert is_health_access_request("Mujhe sir dard hai")
+    assert not is_health_access_request("hello, how are you?")
+
+
+def test_outbound_purpose_response_excludes_small_talk() -> None:
+    assert is_outbound_purpose_response("yes, go ahead")
+    assert is_outbound_purpose_response("my symptoms are worse")
+    assert not is_outbound_purpose_response("hello, who are you?")
 
 
 def test_human_help_detects_only_the_two_bounded_reasons() -> None:

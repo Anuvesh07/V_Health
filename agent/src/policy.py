@@ -47,6 +47,24 @@ _EMERGENCY_TERMS = re.compile(
     r"seene me tez dard|behosh)\b|(?:सांस नहीं|साँस नहीं|सीने में तेज दर्द|बेहोश|बहुत खून)",
     re.IGNORECASE,
 )
+_CARE_LOOKUP_REQUEST = re.compile(
+    r"\b(?:nearby|nearest|where (?:can|should) i (?:go|get care)|hospital|clinic|health centre|"
+    r"health center|phc|doctor|vaccin(?:e|ation)|checkup|follow[- ]?up)\b|"
+    r"(?:अस्पताल|क्लिनिक|डॉक्टर|टीका|जाँच|नज़दीक|पास में)",
+    re.IGNORECASE,
+)
+_GENERAL_HEALTH_DESCRIPTION = re.compile(
+    r"\b(?:rash|bleed(?:ing)?|cut|wound|swelling|sore|ache|hurt|unwell|sick|"
+    r"tired|fatigue|diarrh(?:ea|oea)|constipation|burn|itch|infection|"
+    r"sir dard|pet dard|tabiyat|takleef|chot|khoon)\b|"
+    r"(?:दर्द|तबीयत|तकलीफ़|चोट|खून|घाव|सूजन|खुजली|थकान)",
+    re.IGNORECASE,
+)
+_OUTBOUND_PURPOSE_RESPONSE = re.compile(
+    r"\b(?:yes|okay|ok|sure|go ahead|tell me|continue|better|worse|unchanged|same|"
+    r"हाँ|हां|ठीक|बताइए|बेहतर|बदतर|वैसा ही|haan|han|theek|bataiye)\b",
+    re.IGNORECASE,
+)
 
 
 def is_hindi_english_code_mixed(text: str) -> bool:
@@ -84,6 +102,24 @@ def detect_human_help_reason(text: str) -> HumanHelpReason | None:
     if _HUMAN_HELP_DIAGNOSIS_REQUEST.search(text):
         return "diagnosis-request"
     return None
+
+
+def is_health_access_request(text: str) -> bool:
+    """Return whether a turn asks for V's health-access job, not small talk."""
+
+    return bool(
+        _ENGLISH_HEALTH.search(text)
+        or _DIAGNOSIS_REQUEST.search(text)
+        or _EMERGENCY_TERMS.search(text)
+        or _CARE_LOOKUP_REQUEST.search(text)
+        or _GENERAL_HEALTH_DESCRIPTION.search(text)
+    )
+
+
+def is_outbound_purpose_response(text: str) -> bool:
+    """Return whether a SIP turn advances the requested reminder or follow-up."""
+
+    return is_health_access_request(text) or bool(_OUTBOUND_PURPOSE_RESPONSE.search(text))
 
 
 def turn_policy_directive(text: str) -> str:

@@ -49,6 +49,39 @@ def test_human_help_store_is_retried_after_a_transient_prewarm_failure():
     assert 'ctx.proc.userdata["human_help_store"] = help_store' in retry_branch
 
 
+def test_call_analytics_records_on_shutdown_and_browser_disconnect():
+    assert "ctx.add_shutdown_callback(analytics_session.finalize)" in SOURCE
+    assert 'analytics_session.finalize("browser participant disconnected")' in SOURCE
+    assert '@session.on("speech_created")' in SOURCE
+    assert 'if event.source != "generate_reply":' in SOURCE
+    assert "exception=speech_handle.exception()" in SOURCE
+
+
+def test_intermediate_tool_and_consent_speech_cannot_mark_analytics_success():
+    speech_handler = SOURCE.split('@session.on("speech_created")', 1)[1].split(
+        "suppression_store:", 1
+    )[0]
+    assert 'event.source != "generate_reply"' in speech_handler
+    assert "mark_response_playout" in speech_handler
+
+    facility_flow = SOURCE.split("async def find_nearby_health_facilities", 1)[1].split(
+        "server = AgentServer()", 1
+    )[0]
+    preamble, final_result = facility_flow.split(
+        'self.analytics.mark_success("live-care-lookup")', 1
+    )
+    assert "I'll check live facility listings" in preamble
+    assert "await spoken_result" in preamble
+    assert "return json.dumps" in final_result
+
+    human_help_flow = SOURCE.split("async def create_escalation", 1)[1].split(
+        "async def lookup_caller_memory", 1
+    )[0]
+    assert human_help_flow.index("human_help_receipt_message") < human_help_flow.index(
+        'self.analytics.mark_success("human-help")'
+    )
+
+
 def test_lookup_is_forced_before_the_first_memory_capable_greeting():
     assert '"function": {"name": "lookup_caller_memory"}' in SOURCE
     assert 'tools=["lookup_caller_memory"]' in SOURCE
