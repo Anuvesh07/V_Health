@@ -1,6 +1,14 @@
-# Day 8 — Privacy-Safe Call Analytics
+# Day 9 — Clinic Specialist Agent Handoff
 
-This project contains the Day 8 voice-care experience for Murf AI's Voice for Bharat Challenge 2026. It keeps V's consent-first memory, live nearby-care tool, outbound calls, and human handoffs, then adds real call-outcome analytics for browser and SIP conversations.
+This project contains the Day 9 voice-care experience for Murf AI's Voice for Bharat Challenge 2026. V remains the main health-information agent and hands clinic finding and appointment logistics to a separate clinic and appointment specialist without ending the browser conversation.
+
+## Specialist Agent Handoff
+
+V calls `handoff_to_clinic_specialist` only for clinic, hospital, health-centre, PHC, and appointment-logistics requests. It first says that it is connecting the caller to the specialist. LiveKit then switches to `ClinicAppointmentAgent`, which has its own prompt, identity, limits, introduction, and narrow tool set. The specialist receives only the latest bounded conversation context without V's instructions or tool calls, so the caller does not repeat the request.
+
+The specialist owns the live OpenStreetMap facility lookup. It can explain general appointment preparation and contact next steps, but cannot book, cancel, reschedule, confirm availability, diagnose, prescribe, or claim a facility is suitable. A symptom, diagnosis, medicine, emergency, memory, or human-help request returns to V. Red-flag and diagnosis turns that return to V still run the existing safety and consented human-help flow.
+
+The Care Room publishes and validates `main` or `clinic-specialist` as the active role, changes the role label and heading, and keeps the Vital Halo as the single expressive visual. If the specialist cannot be constructed, V speaks a useful fallback and remains active. No Day 9 credentials or environment variables are required. See [`docs/DAY9_AGENT_HANDOFF.md`](docs/DAY9_AGENT_HANDOFF.md) for the test and recording flow.
 
 ## Call Analytics
 
@@ -45,7 +53,7 @@ is unavailable.
 ## Live Nearby-Care Tool
 
 When a caller asks for a nearby hospital or clinic and supplies an Indian city, district, or locality,
-V calls `find_nearby_health_facilities`. The tool geocodes the place with OpenStreetMap Nominatim,
+V hands the conversation to the clinic specialist, which calls `find_nearby_health_facilities`. The tool geocodes the place with OpenStreetMap Nominatim,
 queries nearby hospital and clinic listings through Overpass, calculates distance, and returns the 3
 nearest listings. V speaks those results naturally and the Care Room shows them on screen.
 
@@ -54,8 +62,9 @@ listing-record edit timestamp, and identifies OpenStreetMap as its source. A fre
 an old listing record. It does not verify current opening hours, capacity, services, or suitability, so V
 always asks the caller to confirm before travelling.
 
-The network adapter uses explicit timeouts, an identifying user agent, Nominatim rate limiting, and a
-5-minute in-process cache. If geocoding fails, no listings are found, or either data source times out,
+The network adapter sends Overpass queries as form-encoded POST requests, uses bounded per-endpoint and
+whole-lookup timeouts, rotates through current public fallbacks, identifies the app, respects Nominatim
+rate limits, and keeps a 5-minute in-process cache. If geocoding fails, no listings are found, or either data source times out,
 V speaks a useful fallback and the interface shows the failure. It never invents a facility.
 
 The default public Nominatim endpoint is for this low-volume, single-worker demo. Its 1-request/second
@@ -159,6 +168,8 @@ Implemented behavior includes:
 - Transcript-only scrolling with manual-history preservation and Jump To Latest
 - Actionable, categorized microphone, connection, provider, and message errors
 - Live OpenStreetMap hospital and clinic lookup with checked time and graceful failure
+- Context-preserving handoff to a separate clinic and appointment specialist
+- Visible, accessible active-agent status with a return-to-V path
 - Nearest-first facility cards with distance, address, map link, and source attribution
 - Encrypted MongoDB caller memory for multi-restart and multi-worker deployments
 
@@ -215,6 +226,8 @@ Configure these values:
 | `OUTBOUND_OPERATOR_TOKEN` | Root file | At least 16 random characters required by the protected operator API |
 | `HUMAN_HELP_OPERATOR_TOKEN` | Root file | At least 32 random non-placeholder characters required by the human-help dashboard; falls back to `OUTBOUND_OPERATOR_TOKEN` only when that token meets the same rule |
 | `MURF_API_KEY` | Agent file | Murf Falcon 2 authentication |
+| `MURF_VOICE` / `MURF_STYLE` | Agent file | Main V voice; defaults to `Anisha` / `Conversation` |
+| `MURF_SPECIALIST_VOICE` / `MURF_SPECIALIST_STYLE` | Agent file | Day 9 specialist voice; defaults to `Samar` / `Conversational`; `Pooja` is also supported |
 | `MEMORY_ENCRYPTION_KEY` | Agent file | URL-safe Fernet key used for profile encryption and HMAC subject keys |
 | `MONGODB_URI` | Agent file | MongoDB connection string; when set, MongoDB becomes the caller-memory store |
 | `MONGODB_DATABASE` | Agent file | MongoDB database; defaults to `v_health` |
@@ -231,6 +244,8 @@ Configure these values:
 | `VOICE_AGENT_REPLICA_COUNT` | Agent file | Worker replica count; values above 1 require a shared non-public `NOMINATIM_URL` |
 | `OVERPASS_URLS` | Agent file | Optional comma-separated Overpass endpoints; the agent tries each in order |
 | `OVERPASS_URL` | Agent file | Optional single-endpoint override for controlled failure-path demos |
+| `FACILITY_LOOKUP_TIMEOUT_SECONDS` | Agent file | Per-endpoint network timeout; defaults to 15 seconds |
+| `FACILITY_LOOKUP_TOTAL_TIMEOUT_SECONDS` | Agent file | Whole lookup deadline across fallbacks; defaults to 40 seconds |
 
 A Murf key beginning with `ap2_` belongs in `MURF_API_KEY`. It is not a LiveKit API key. LiveKit project credentials include a separate API secret because they sign participant tokens and authenticate the worker.
 

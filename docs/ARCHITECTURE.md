@@ -16,7 +16,8 @@ flowchart LR
   Agent -->|3 bounded tools| Memory[MemoryStore]
   Memory --> Mongo[Encrypted MongoDB]
   Memory -. local fallback .-> SQLite[Encrypted SQLite]
-  Agent -->|1 live lookup tool| Finder[HealthFacilityFinder]
+  Agent -->|announced Agent handoff| Specialist[Clinic Appointment Agent]
+  Specialist -->|1 live lookup tool| Finder[HealthFacilityFinder]
   Finder --> Nominatim[OpenStreetMap Nominatim]
   Finder --> Overpass[OpenStreetMap Overpass]
   Agent -->|timestamped result attributes| Web
@@ -26,6 +27,10 @@ flowchart LR
 
 - `VoiceSession` is the frontend interface around the live LiveKit connection and diagnostics.
 - `VHealthAgent` is the conversational interface. STT, reasoning, and Murf TTS remain internal to its implementation.
+- `ClinicAppointmentAgent` is a separate, narrow LiveKit Agent adapter. Its interface contains only the
+  facility lookup and return-to-V tools; V's memory and human-help tools do not cross this seam.
+- `transfer_chat_context` keeps at most ten recent conversation items and excludes prior instructions,
+  function calls, handoff records, configuration updates, and empty messages.
 - `Care Summary` is a domain shape rather than provider output. A later parser or clinical workflow can change behind this seam without reshaping the interface.
 - `/api/connection-details` keeps room creation, dispatch, credentials, and short-lived token generation on the server.
 - `MemoryStore` is the asynchronous interface around caller recall. `MongoMemoryStore` is the shared

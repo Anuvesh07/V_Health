@@ -17,6 +17,11 @@
   around a supplied Indian city, district, or locality. It is navigation help, not verified availability.
 - **Facility Listing** — a name, type, mapped address, distance, coordinates, and source edit timestamp
   returned by Nearby Care Lookup. V must never infer missing hours, services, capacity, or suitability.
+- **Clinic & Appointment Specialist** — a separate LiveKit agent whose narrow job is clinic finding and
+  appointment logistics. It cannot diagnose, prescribe, book, or confirm provider availability.
+- **Agent Handoff** — an announced, in-session transfer of control between V and the Clinic & Appointment
+  Specialist. It carries a bounded recent conversation tail without the previous agent's instructions or
+  tool calls, so the Guest does not repeat the request.
 - **Outreach Authorization** — a short-lived, signed instruction confirming that a person requested one call
   to a verified E.164 number or allowlisted Linphone SIP address for a specific reminder or follow-up purpose.
   It is not blanket marketing consent.
