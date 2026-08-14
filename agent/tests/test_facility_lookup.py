@@ -68,7 +68,9 @@ async def test_live_lookup_returns_nearest_first_with_source_and_timestamp():
     assert result.facilities[0].address == "Market Road, Bengaluru"
     assert result.facilities[0].last_updated_at == "2026-08-01T10:00:00Z"
     assert transport.calls[0][1]["params"]["countrycodes"] == "in"
-    assert transport.calls[1][1]["timeout"] == 6.0
+    assert transport.calls[1][1]["timeout"] == 15.0
+    assert transport.calls[1][1]["method"] == "POST"
+    assert transport.calls[1][1]["body"].startswith(b"data=")
 
 
 @pytest.mark.asyncio

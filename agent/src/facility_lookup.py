@@ -150,8 +150,8 @@ class HealthFacilityFinder:
     _VALID_TYPES: ClassVar[set[str]] = {"any", "hospital", "clinic"}
     DEFAULT_OVERPASS_URLS: ClassVar[tuple[str, ...]] = (
         "https://overpass-api.de/api/interpreter",
-        "https://z.overpass-api.de/api/interpreter",
-        "https://lz4.overpass-api.de/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     )
 
     def __init__(
@@ -162,8 +162,8 @@ class HealthFacilityFinder:
         nominatim_url: str = "https://nominatim.openstreetmap.org/search",
         overpass_url: str | None = None,
         overpass_urls: Sequence[str] | None = None,
-        timeout_seconds: float = 6.0,
-        total_timeout_seconds: float = 18.0,
+        timeout_seconds: float = 15.0,
+        total_timeout_seconds: float = 40.0,
         radius_meters: int = 5_000,
         cache_seconds: int = 300,
         clock: Callable[[], float] = time.monotonic,
@@ -181,7 +181,7 @@ class HealthFacilityFinder:
             self._overpass_urls = self.DEFAULT_OVERPASS_URLS
         self._timeout_seconds = max(1.0, min(timeout_seconds, 20.0))
         self._total_timeout_seconds = max(
-            self._timeout_seconds, min(total_timeout_seconds, 25.0)
+            self._timeout_seconds, min(total_timeout_seconds, 60.0)
         )
         self._radius_meters = max(1_000, min(radius_meters, 50_000))
         self._cache_seconds = max(0, cache_seconds)
@@ -213,6 +213,15 @@ class HealthFacilityFinder:
             for url in os.getenv("OVERPASS_URLS", "").split(",")
             if url.strip()
         )
+        try:
+            timeout_seconds = float(os.getenv("FACILITY_LOOKUP_TIMEOUT_SECONDS", "15"))
+            total_timeout_seconds = float(
+                os.getenv("FACILITY_LOOKUP_TOTAL_TIMEOUT_SECONDS", "40")
+            )
+        except ValueError as cause:
+            raise FacilityLookupError(
+                "Facility lookup timeouts must be numbers."
+            ) from cause
         return cls(
             user_agent=os.getenv(
                 "OSM_USER_AGENT",
@@ -221,6 +230,8 @@ class HealthFacilityFinder:
             nominatim_url=nominatim_url,
             overpass_url=single_overpass_url or None,
             overpass_urls=configured_overpass_urls or None,
+            timeout_seconds=timeout_seconds,
+            total_timeout_seconds=total_timeout_seconds,
         )
 
     async def find(
@@ -356,11 +367,12 @@ class HealthFacilityFinder:
             try:
                 response = await self._transport.request_json(
                     overpass_url,
-                    method="GET",
-                    params={"data": query},
+                    method="POST",
+                    body=urllib.parse.urlencode({"data": query}).encode("utf-8"),
                     headers={
                         "User-Agent": self._user_agent,
                         "Accept": "application/json",
+                        "Content-Type": "application/x-www-form-urlencoded",
                     },
                     timeout=self._timeout_seconds,
                 )
