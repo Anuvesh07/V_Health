@@ -4,6 +4,8 @@ from pathlib import Path
 from voice_config import (
     MURF_MIN_SENTENCE_LEN,
     MURF_MODEL,
+    MURF_SPECIALIST_STYLE,
+    MURF_SPECIALIST_VOICE,
     MURF_STYLE,
     MURF_TEXT_PACING,
     MURF_VOICE,
@@ -14,10 +16,12 @@ from voice_config import (
 
 
 def test_hindi_capable_provider_configuration() -> None:
-    assert VOICE_CONFIG_VERSION == "multilingual-anisha-v3-consent-memory"
+    assert VOICE_CONFIG_VERSION == "multilingual-specialist-voice-v4"
     assert STT_MODEL == "deepgram/nova-3"
     assert STT_LANGUAGE == "multi"
     assert MURF_VOICE == "Anisha"
+    assert MURF_SPECIALIST_VOICE == "Samar"
+    assert MURF_SPECIALIST_STYLE == "Conversational"
     assert MURF_MODEL == "falcon-2"
     assert MURF_STYLE == "Conversation"
     assert MURF_MIN_SENTENCE_LEN == 2

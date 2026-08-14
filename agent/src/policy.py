@@ -53,6 +53,46 @@ _CARE_LOOKUP_REQUEST = re.compile(
     r"(?:अस्पताल|क्लिनिक|डॉक्टर|टीका|जाँच|नज़दीक|पास में)",
     re.IGNORECASE,
 )
+_CLINIC_SCOPE = re.compile(
+    r"\b(?:appointment|doctor(?:'s)? (?:appointment|visit)|clinic|hospital|health centre|"
+    r"health center|phc|primary health cent(?:re|er)|medical cent(?:re|er))\b|"
+    r"(?:अपॉइंटमेंट|मुलाकात|डॉक्टर से मिलना|डॉक्टर की मुलाकात|अस्पताल|क्लिनिक|"
+    r"स्वास्थ्य केंद्र|प्राथमिक स्वास्थ्य केंद्र)",
+    re.IGNORECASE,
+)
+_NAVIGATION_INTENT = re.compile(
+    r"\b(?:find|locate|nearest|nearby|where|contact|call|hours?|open|book|schedule|"
+    r"reschedule|cancel|confirm|prepare|need|want|directions?|address|documents?|papers?|"
+    r"bring|visit)\b|"
+    r"(?:ढूँढ|खोज|नज़दीक|पास में|कहाँ|पता|समय|बुक|तैयार|ज़रूरत|चाहिए|"
+    r"दस्तावेज़|कागज़|लेकर|जाना)",
+    re.IGNORECASE,
+)
+_TRIAGE_SYMPTOM = re.compile(
+    r"\b(?:headache|fever|pain|nausea|breathing|chest|dizz(?:y|iness)|vomit(?:ing)?|"
+    r"cough|weak(?:ness)?|rash|bleed(?:ing)?|cut|wound|swelling|sore|ache|hurt|"
+    r"unwell|sick|fatigue|diarrh(?:ea|oea)|constipation|burn|itch|infection|allergy|"
+    r"sir dard|pet dard|tabiyat|takleef|chot|khoon)\b|"
+    r"(?:दर्द|बुखार|तबीयत|तकलीफ़|चोट|खून|घाव|सूजन|खुजली|थकान|साँस)",
+    re.IGNORECASE,
+)
+_MEMORY_CONTROL_REQUEST = re.compile(
+    r"\b(?:remember|save|store|forget|delete|erase|memory|preference)\b|"
+    r"(?:याद|भूल|मेमोरी|सहेज|मिटा|पसंद)",
+    re.IGNORECASE,
+)
+_RETURN_TO_MAIN_REQUEST = re.compile(
+    r"\b(?:(?:speak|talk|connect|return|go back|take me back).{0,24}(?:\bV\b|main agent)|"
+    r"(?:\bV\b|main agent).{0,24}(?:speak|talk|connect|return|back))\b|"
+    r"(?:V से बात|V से जोड़|मुख्य एजेंट|वापस V)",
+    re.IGNORECASE,
+)
+_CLEARLY_UNRELATED_SPECIALIST_REQUEST = re.compile(
+    r"\b(?:weather|forecast|news|joke|cab|taxi|flight|train|hotel|restaurant|"
+    r"email|message|open (?:the )?(?:page|website|app)|call me|mathematics|math)\b|"
+    r"(?:मौसम|समाचार|चुटकुला|टैक्सी|कैब|उड़ान|रेस्तराँ|ईमेल)",
+    re.IGNORECASE,
+)
 _GENERAL_HEALTH_DESCRIPTION = re.compile(
     r"\b(?:rash|bleed(?:ing)?|cut|wound|swelling|sore|ache|hurt|unwell|sick|"
     r"tired|fatigue|diarrh(?:ea|oea)|constipation|burn|itch|infection|"
@@ -114,6 +154,42 @@ def is_health_access_request(text: str) -> bool:
         or _CARE_LOOKUP_REQUEST.search(text)
         or _GENERAL_HEALTH_DESCRIPTION.search(text)
     )
+
+
+def is_clinic_specialist_request(text: str) -> bool:
+    """Route only clinic-finding and appointment-logistics turns to the specialist.
+
+    A bare care-level question such as "Do I need to see a doctor?" stays with V.
+    Red-flag and diagnosis turns also stay with V so the existing safety and consent
+    workflows run before any navigation help.
+    """
+
+    if (
+        detect_human_help_reason(text) is not None
+        or _TRIAGE_SYMPTOM.search(text)
+        or _MEMORY_CONTROL_REQUEST.search(text)
+        or (_MEDICATION_TERM.search(text) and _MEDICATION_REQUEST.search(text))
+    ):
+        return False
+    return bool(_CLINIC_SCOPE.search(text) and _NAVIGATION_INTENT.search(text))
+
+
+def should_return_to_main_from_specialist(text: str) -> bool:
+    """Return only for explicit main-agent jobs, preserving appointment follow-up turns.
+
+    Short answers such as a locality, "yes", or "thanks" deliberately remain with the
+    specialist because they may answer its last question.
+    """
+
+    if (
+        _RETURN_TO_MAIN_REQUEST.search(text)
+        or _MEMORY_CONTROL_REQUEST.search(text)
+        or _CLEARLY_UNRELATED_SPECIALIST_REQUEST.search(text)
+        or detect_human_help_reason(text) is not None
+        or (_MEDICATION_TERM.search(text) and _MEDICATION_REQUEST.search(text))
+    ):
+        return True
+    return is_health_access_request(text) and not is_clinic_specialist_request(text)
 
 
 def is_outbound_purpose_response(text: str) -> bool:

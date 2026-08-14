@@ -2,9 +2,12 @@ import ast
 from pathlib import Path
 
 SOURCE = (Path(__file__).resolve().parents[1] / "src" / "agent.py").read_text(encoding="utf-8")
+SPECIALIST_SOURCE = (Path(__file__).resolve().parents[1] / "src" / "clinic_specialist.py").read_text(
+    encoding="utf-8"
+)
 
 
-def test_agent_registers_memory_live_data_and_human_help_tools():
+def test_main_and_specialist_register_different_tools():
     tree = ast.parse(SOURCE)
     decorated = []
     for node in ast.walk(tree):
@@ -17,11 +20,22 @@ def test_agent_registers_memory_live_data_and_human_help_tools():
             decorated.append(node.name)
     assert sorted(decorated) == [
         "create_escalation",
-        "find_nearby_health_facilities",
         "forget_caller_memory",
+        "handoff_to_clinic_specialist",
         "lookup_caller_memory",
         "save_caller_memory",
     ]
+    specialist_tree = ast.parse(SPECIALIST_SOURCE)
+    specialist_tools = sorted(
+        node.name
+        for node in ast.walk(specialist_tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any(
+            isinstance(decorator, ast.Name) and decorator.id == "function_tool"
+            for decorator in node.decorator_list
+        )
+    )
+    assert specialist_tools == ["find_nearby_health_facilities", "return_to_main_agent"]
 
 
 def test_human_help_tool_accepts_no_model_authored_summary_or_identity():
@@ -64,14 +78,12 @@ def test_intermediate_tool_and_consent_speech_cannot_mark_analytics_success():
     assert 'event.source != "generate_reply"' in speech_handler
     assert "mark_response_playout" in speech_handler
 
-    facility_flow = SOURCE.split("async def find_nearby_health_facilities", 1)[1].split(
-        "server = AgentServer()", 1
-    )[0]
+    facility_flow = SPECIALIST_SOURCE.split("async def find_nearby_health_facilities", 1)[1]
     preamble, final_result = facility_flow.split(
         'self.analytics.mark_success("live-care-lookup")', 1
     )
-    assert "I'll check live facility listings" in preamble
-    assert "await spoken_result" in preamble
+    assert "facility_lookup_preamble" in preamble
+    assert "await speech" in preamble
     assert "return json.dumps" in final_result
 
     human_help_flow = SOURCE.split("async def create_escalation", 1)[1].split(
@@ -82,9 +94,11 @@ def test_intermediate_tool_and_consent_speech_cannot_mark_analytics_success():
     )
 
 
-def test_lookup_is_forced_before_the_first_memory_capable_greeting():
-    assert '"function": {"name": "lookup_caller_memory"}' in SOURCE
-    assert 'tools=["lookup_caller_memory"]' in SOURCE
+def test_startup_memory_lookup_and_fallback_are_application_owned():
+    assert "recalled = await self.memory.lookup()" in SOURCE
+    assert 'await self.memory.publish_status("unavailable")' in SOURCE
+    assert "greeting = GREETING if recalled is None else returning_caller_greeting(recalled)" in SOURCE
+    assert "await self.session.say(greeting" in SOURCE
 
 
 def test_memory_tools_never_accept_a_subject_id_argument():
@@ -112,5 +126,5 @@ def test_consent_response_turn_cannot_restage_a_denied_profile_update():
 
 
 def test_facility_payload_is_published_to_ui_but_not_returned_to_the_model():
-    assert '"status": payload["status"]' in SOURCE
-    assert '"instruction": payload["instruction"]' in SOURCE
+    assert '"status": payload["status"]' in SPECIALIST_SOURCE
+    assert '"instruction": instruction' in SPECIALIST_SOURCE

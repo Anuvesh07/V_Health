@@ -1,10 +1,12 @@
 from policy import (
     detect_human_help_reason,
     detect_language_mode,
+    is_clinic_specialist_request,
     is_health_access_request,
     is_hindi_english_code_mixed,
     is_outbound_purpose_response,
     model_facing_turn_content,
+    should_return_to_main_from_specialist,
     turn_policy_directive,
 )
 
@@ -24,6 +26,59 @@ def test_outbound_purpose_response_excludes_small_talk() -> None:
     assert is_outbound_purpose_response("yes, go ahead")
     assert is_outbound_purpose_response("my symptoms are worse")
     assert not is_outbound_purpose_response("hello, who are you?")
+
+
+def test_clinic_specialist_routing_is_narrow_and_safety_first() -> None:
+    specialist_requests = (
+        "Find the nearest clinic in Pune",
+        "Where can I find a hospital near Jaipur?",
+        "Help me book an appointment",
+        "What documents should I bring to my clinic appointment?",
+        "Can I reschedule my hospital appointment?",
+        "Help me prepare for tomorrow's doctor visit",
+        "I need an appointment with a doctor",
+        "मेरे पास नज़दीकी क्लिनिक कहाँ है?",
+    )
+    main_agent_requests = (
+        "I have a mild headache",
+        "Do I need to see a doctor for this rash?",
+        "Diagnose my chest pain",
+        "I cannot breathe; find a hospital",
+        "Should I book a clinic appointment for this rash?",
+        "What medicine should I bring to my appointment?",
+        "Remember that I prefer morning appointments",
+        "Can you call me tomorrow?",
+        "Please open the help page",
+        "Confirm my name",
+        "Book me a cab",
+        "hello, how are you?",
+    )
+    for request in specialist_requests:
+        assert is_clinic_specialist_request(request), request
+    for request in main_agent_requests:
+        assert not is_clinic_specialist_request(request), request
+
+
+def test_specialist_return_routing_is_explicit_and_preserves_short_follow_ups() -> None:
+    return_requests = (
+        "I want to speak with V",
+        "Please take me back to the main agent",
+        "Forget what you remember about me",
+        "What is the weather today?",
+        "I have a headache",
+        "What medicine should I take?",
+    )
+    specialist_follow_ups = (
+        "Indiranagar, Bengaluru",
+        "yes",
+        "thanks",
+        "Find a clinic near Pune",
+        "What should I bring to my appointment?",
+    )
+    for request in return_requests:
+        assert should_return_to_main_from_specialist(request), request
+    for request in specialist_follow_ups:
+        assert not should_return_to_main_from_specialist(request), request
 
 
 def test_human_help_detects_only_the_two_bounded_reasons() -> None:

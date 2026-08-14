@@ -73,10 +73,15 @@ def test_speech_style_avoids_screen_first_output() -> None:
     assert "avoid bullet lists" in normalized
 
 
-def test_prompt_calls_live_facility_tool_at_the_right_time_and_fails_safely() -> None:
+def test_prompt_hands_clinic_navigation_to_the_specialist() -> None:
     normalized = " ".join(SYSTEM_PROMPT.lower().split())
-    assert "call find_nearby_health_facilities" in normalized
-    assert "never delay emergency escalation" in normalized
-    assert "openstreetmap" in normalized
-    assert "when the live lookup was checked" in normalized
-    assert "never invent a facility" in normalized
+    assert "call handoff_to_clinic_specialist" in normalized
+    assert "find or contact a clinic" in normalized
+    assert "do not hand off a general symptom question" in normalized
+    assert "should not need to repeat the request" in normalized
+
+
+def test_prompt_never_turns_optional_memory_failure_into_spoken_conversation() -> None:
+    normalized = " ".join(SYSTEM_PROMPT.lower().split())
+    assert "application code performs the memory lookup" in normalized
+    assert "never announce, apologize for, or speculate about a memory-system problem" in normalized
