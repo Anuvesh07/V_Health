@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   AlertCircle,
   Keyboard,
+  Network,
   Mic,
   MicOff,
   PhoneOff,
@@ -19,6 +20,7 @@ import { ConversationRail } from "@/components/voice/ConversationRail";
 import { PipelineDebugPanel } from "@/components/voice/PipelineDebugPanel";
 import { VitalHalo } from "@/components/voice/VitalHalo";
 import type { VoiceSession, VoiceState } from "@/types/conversation";
+import { activeAgentCopy } from "@/lib/agent-presence";
 
 const instructions: Record<VoiceState, string> = {
   idle: "Tell V what you’re feeling when you’re ready.",
@@ -55,6 +57,7 @@ export function CareRoom({ session }: CareRoomProps) {
   const isReady = session.state === "idle" && !session.isConnected;
   const isEnded = session.state === "ended";
   const isConnecting = session.state === "connecting" || session.state === "reconnecting";
+  const agentCopy = activeAgentCopy(session.activeAgent);
 
   const closeEndDialog = useCallback(() => {
     setConfirmEnd(false);
@@ -179,11 +182,21 @@ export function CareRoom({ session }: CareRoomProps) {
             <div className="mb-2 hidden items-center justify-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary sm:flex lg:mb-3">
               <ShieldCheck className="size-3.5" aria-hidden="true" /> Your Private Care Room
             </div>
+            <div
+              className="mx-auto mb-3 inline-flex min-h-7 items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-bold text-primary"
+              role="status"
+              aria-label={agentCopy.label}
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              <Network className="size-3.5" aria-hidden="true" />
+              {agentCopy.label}
+            </div>
             <h1 id="care-room-title" className="font-display text-[clamp(1.65rem,7vw,2.4rem)] font-medium leading-none tracking-[-0.035em] text-balance lg:text-[clamp(2.3rem,4.2vw,4.25rem)]">
-              Hello. How are you feeling today?
+              {agentCopy.heading}
             </h1>
             <p className="mx-auto mt-3 hidden max-w-md text-sm leading-relaxed text-pretty text-muted-foreground sm:block">
-              Speak freely. V will listen, explain simply, and help you decide what to do next.
+              {agentCopy.description}
             </p>
           </div>
 

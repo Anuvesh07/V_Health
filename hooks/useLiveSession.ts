@@ -9,6 +9,7 @@ import { normalizeAgentState } from "@/lib/voice-state";
 import { logPipeline } from "@/lib/logger";
 import { isTranscriptionStreaming } from "@/lib/transcription";
 import { parseFacilityLookup } from "@/lib/facility-result";
+import { parseActiveAgentRole } from "@/lib/agent-presence";
 import {
   microphoneErrorFromCause,
   messageError,
@@ -62,6 +63,7 @@ export function useLiveSession(
     () => parseFacilityLookup(assistant.agentAttributes?.["v.tool.facilities.result"]),
     [assistant.agentAttributes],
   );
+  const activeAgent = parseActiveAgentRole(assistant.agentAttributes?.["v.agent.active"]);
 
   useEffect(() => {
     const waiter = forgetWaiterRef.current;
@@ -206,6 +208,7 @@ export function useLiveSession(
         || (memoryStatus === "consent-pending" && hasSavedMemory)
       ),
     },
+    activeAgent,
     start: async () => {
       if (!isMicrophoneEnabled) await localParticipant.setMicrophoneEnabled(true);
     },

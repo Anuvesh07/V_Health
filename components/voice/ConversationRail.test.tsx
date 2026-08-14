@@ -46,6 +46,7 @@ function makeSession(overrides: Partial<VoiceSession> = {}): VoiceSession {
     error: null,
     interimTranscript: "",
     memory: { status: "inactive", canForget: false },
+    activeAgent: "main",
     diagnostics: Object.fromEntries(stages.map((stage) => [stage, { status: "ready", detail: stage, updatedAt: 1 }])) as VoiceSession["diagnostics"],
     start: vi.fn(async () => undefined),
     toggleMicrophone: vi.fn(async () => undefined),

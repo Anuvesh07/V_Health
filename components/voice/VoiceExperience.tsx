@@ -63,6 +63,7 @@ export function VoiceExperience() {
     error,
     interimTranscript: "",
     memory: { status: "inactive", canForget: false },
+    activeAgent: "main",
     diagnostics: diagnostics(
       state === "connecting" ? "checking" : state === "ended" ? "success" : error ? "error" : "idle",
       state === "connecting"

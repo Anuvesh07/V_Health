@@ -63,6 +63,7 @@ function makeSession(overrides: Partial<VoiceSession> = {}): VoiceSession {
     error: null,
     interimTranscript: "",
     memory: { status: "inactive", canForget: false },
+    activeAgent: "main",
     diagnostics: Object.fromEntries(stages.map((stage) => [stage, { status: "idle", detail: stage, updatedAt: 1 }])) as VoiceSession["diagnostics"],
     start: vi.fn(async () => undefined),
     toggleMicrophone: vi.fn(async () => undefined),
@@ -136,8 +137,18 @@ describe("CareRoom states", () => {
     ["reconnecting", "Reconnecting", "Your conversation is safe while V reconnects…"],
   ] as const)("announces the %s state with recovery guidance", (state, label, guidance) => {
     render(React.createElement(CareRoom, { session: makeSession({ state, isConnected: true }) }));
-    expect(screen.getByRole("status")).toHaveTextContent(label);
+    expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.getByText(guidance)).toHaveAttribute("aria-live", "polite");
+  });
+
+  it("shows the specialist role and confirms conversation continuity", () => {
+    render(React.createElement(CareRoom, {
+      session: makeSession({ activeAgent: "clinic-specialist", state: "listening", isConnected: true }),
+    }));
+
+    expect(screen.getByRole("status", { name: "Clinic & appointment specialist" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Let’s plan your next care visit." })).toBeInTheDocument();
+    expect(screen.getByText("Your request and recent conversation came with you.")).toBeInTheDocument();
   });
 
   it("closes the end dialog with Escape and restores focus", async () => {

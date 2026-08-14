@@ -31,6 +31,8 @@ export type VoiceMemory = {
   canForget: boolean;
 };
 
+export type ActiveAgentRole = "main" | "clinic-specialist";
+
 export type PipelineStage = "microphone" | "stt" | "ai" | "tts" | "playback";
 export type PipelineStatus = "idle" | "checking" | "ready" | "active" | "success" | "error";
 
@@ -93,6 +95,7 @@ export type VoiceSession = {
   diagnostics: Record<PipelineStage, PipelineDiagnostic>;
   interimTranscript: string;
   memory: VoiceMemory;
+  activeAgent: ActiveAgentRole;
   start: () => Promise<void>;
   toggleMicrophone: () => Promise<void>;
   toggleMute: () => void;
